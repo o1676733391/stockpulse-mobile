@@ -318,6 +318,27 @@ export default function InvoicesListScreen() {
           <VectorIcon name="ChevronRight" size={18} color={Colors.neutral.textTertiary} />
         </Pressable>
 
+        {/* Direct Supplier Email Banner */}
+        <Pressable
+          onPress={() => router.push('/invoices/email-inbox' as any)}
+          style={[styles.intakeBanner, { borderColor: '#bfdbfe', backgroundColor: '#eff6ff' }]}
+        >
+          <View style={[styles.intakeIconBox, { backgroundColor: '#dbeafe' }]}>
+            <VectorIcon name="Mail" size={20} color={Colors.info.main} />
+          </View>
+          <View style={styles.intakeInfo}>
+            <Text style={styles.intakeTitle}>
+              {t('inboundEmail.bannerTitle', { defaultValue: 'Direct Supplier Email Inbox' })}
+            </Text>
+            <Text style={styles.intakeSubtitle}>
+              {t('inboundEmail.bannerSub', {
+                defaultValue: 'Suppliers email invoices & delivery notes directly to your store address (e.g. invoice@test2.com)',
+              })}
+            </Text>
+          </View>
+          <VectorIcon name="ChevronRight" size={18} color={Colors.info.main} />
+        </Pressable>
+
         {loading && !refreshing && (
           <View style={styles.loadingBox}>
             <ActivityIndicator size="large" color={Colors.brand.primary} />

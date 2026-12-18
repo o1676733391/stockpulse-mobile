@@ -999,7 +999,9 @@ export class OcrRepository implements IOcrRepository {
   }
 
   /**
-   * Apply stock increases for confirmed Goods Receipts into inventory.
+   * Apply stock increases for confirmed/auto-counted Goods Receipts into inventory.
+   * Always normalizes quantities and unit costs to NET (excl. VAT / minus Tare),
+   * fuzzy-matches existing inventory items, and creates new items if not yet in catalog.
    */
   async applyGoodsReceiptStock(
     storeId: string,
@@ -1008,8 +1010,13 @@ export class OcrRepository implements IOcrRepository {
     items: Array<{
       description: string;
       quantity: number;
+      unit?: string;
       unitPrice?: number;
       matchedItemId?: string;
+      amountBasis?: 'net' | 'gross';
+      vatRate?: number;
+      weightBasis?: 'net' | 'gross';
+      tareWeight?: number;
     }>,
   ): Promise<
     Array<{
@@ -1018,8 +1025,10 @@ export class OcrRepository implements IOcrRepository {
       delta: number;
       unit: string;
       costEur: number;
+      netUnitPrice: number;
       theoreticalBefore: number;
       theoreticalAfter: number;
+      createdNewItem?: boolean;
     }>
   > {
     this.logger.log(`OcrRepository.applyGoodsReceiptStock: ${items.length} lines for doc=${documentId}`);
@@ -1031,44 +1040,102 @@ export class OcrRepository implements IOcrRepository {
       delta: number;
       unit: string;
       costEur: number;
+      netUnitPrice: number;
       theoreticalBefore: number;
       theoreticalAfter: number;
+      createdNewItem?: boolean;
     }> = [];
 
+    const normalizeLine = (it: {
+      quantity: number;
+      unitPrice?: number;
+      amountBasis?: 'net' | 'gross';
+      vatRate?: number;
+      weightBasis?: 'net' | 'gross';
+      tareWeight?: number;
+    }) => {
+      const qtyBasis = it.weightBasis || 'net';
+      const tare = it.tareWeight || 0;
+      const netQty =
+        qtyBasis === 'gross' && tare > 0
+          ? Math.max(0, Math.round((it.quantity - tare) * 10000) / 10000)
+          : Math.max(0, Math.round(it.quantity * 10000) / 10000);
+
+      const priceBasis = it.amountBasis || 'net';
+      const vatRate = it.vatRate ?? 7;
+      const rawPrice = it.unitPrice ?? 0;
+      const netUnitPrice =
+        priceBasis === 'gross' && vatRate > 0
+          ? Math.round((rawPrice / (1 + vatRate / 100)) * 100) / 100
+          : Math.round(rawPrice * 100) / 100;
+
+      return { netQty, netUnitPrice };
+    };
+
     if (!client) {
-      return items.map((it, idx) => ({
-        itemId: it.matchedItemId || `item-${idx}`,
-        itemName: it.description,
-        delta: it.quantity,
-        unit: 'kg',
-        costEur: (it.unitPrice || 0) * it.quantity,
-        theoreticalBefore: 10,
-        theoreticalAfter: 10 + it.quantity,
-      }));
+      return items.map((it, idx) => {
+        const { netQty, netUnitPrice } = normalizeLine(it);
+        return {
+          itemId: it.matchedItemId || `item-${idx}`,
+          itemName: it.description,
+          delta: netQty,
+          unit: it.unit || 'kg',
+          costEur: Math.round(netUnitPrice * netQty * 100) / 100,
+          netUnitPrice,
+          theoreticalBefore: 10,
+          theoreticalAfter: 10 + netQty,
+        };
+      });
     }
 
     const { data: invItems } = await client
       .from('inventory_items')
       .select('id, name, sku, physical_stock, theoretical_stock, unit, cost_per_unit')
-      .eq('store_id', storeId);
+      .eq('store_id', storeId)
+      .is('deleted_at', null);
 
     const inventoryList = invItems || [];
 
     for (const it of items) {
+      const { netQty, netUnitPrice } = normalizeLine(it);
+      if (netQty <= 0) continue;
+
       let matched = inventoryList.find((i) => i.id === it.matchedItemId);
-      if (!matched) {
-        const descLower = it.description.toLowerCase().trim();
+      const descLower = (it.description || '').toLowerCase().trim();
+
+      if (!matched && descLower) {
         matched = inventoryList.find(
-          (i) => i.name.toLowerCase() === descLower || i.sku.toLowerCase() === descLower,
+          (i) =>
+            (i.name || '').toLowerCase().trim() === descLower ||
+            (i.sku || '').toLowerCase().trim() === descLower,
         );
+      }
+
+      // Fuzzy token matching (>= 60% token overlap)
+      if (!matched && descLower) {
+        const descTokens = descLower.split(/[^a-z0-9äöüß]+/i).filter((t) => t.length > 2);
+        if (descTokens.length > 0) {
+          let bestScore = 0;
+          for (const candidate of inventoryList) {
+            const candName = (candidate.name || '').toLowerCase();
+            const hits = descTokens.filter((tok) => candName.includes(tok)).length;
+            const score = hits / descTokens.length;
+            if (score >= 0.6 && score > bestScore) {
+              bestScore = score;
+              matched = candidate;
+            }
+          }
+        }
       }
 
       if (matched) {
         const currentPhysical = Number(matched.physical_stock || 0);
         const currentTheo = Number(matched.theoretical_stock || 0);
-        const newPhysical = Math.round((currentPhysical + it.quantity) * 10000) / 10000;
-        const newTheo = Math.round((currentTheo + it.quantity) * 10000) / 10000;
-        const lineCost = (it.unitPrice || Number(matched.cost_per_unit || 0)) * it.quantity;
+        const newPhysical = Math.round((currentPhysical + netQty) * 10000) / 10000;
+        const newTheo = Math.round((currentTheo + netQty) * 10000) / 10000;
+        const effectiveNetUnitCost =
+          netUnitPrice > 0 ? netUnitPrice : Number(matched.cost_per_unit || 0);
+        const lineCost = Math.round(effectiveNetUnitCost * netQty * 100) / 100;
 
         const txNumber = `REC-${now.slice(0, 10).replace(/-/g, '')}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
         await client.from('inventory_transactions').insert({
@@ -1076,14 +1143,14 @@ export class OcrRepository implements IOcrRepository {
           item_id: matched.id,
           transaction_number: txNumber,
           transaction_type: 'PURCHASE_RECEIPT',
-          delta: it.quantity,
+          delta: netQty,
           previous_stock: currentPhysical,
           new_stock: newPhysical,
           cost_impact: lineCost,
           actor_id: actorId,
           reference_type: 'OCR_DOCUMENT',
           reference_id: documentId,
-          note: `Goods Receipt delivery inbound stock (Doc: ${documentId})`,
+          note: `Delivery Receipt auto-counted into inventory (NET, Doc: ${documentId})`,
         });
 
         await client
@@ -1091,20 +1158,83 @@ export class OcrRepository implements IOcrRepository {
           .update({
             physical_stock: newPhysical,
             theoretical_stock: newTheo,
+            ...(netUnitPrice > 0 ? { cost_per_unit: netUnitPrice } : {}),
             updated_at: now,
           })
           .eq('id', matched.id)
           .eq('store_id', storeId);
 
+        matched.physical_stock = newPhysical;
+        matched.theoretical_stock = newTheo;
+
         appliedResults.push({
           itemId: matched.id,
           itemName: matched.name,
-          delta: it.quantity,
-          unit: matched.unit || 'kg',
+          delta: netQty,
+          unit: matched.unit || it.unit || 'kg',
           costEur: lineCost,
+          netUnitPrice: effectiveNetUnitCost,
           theoreticalBefore: currentTheo,
           theoreticalAfter: newTheo,
+          createdNewItem: false,
         });
+      } else {
+        // Automatically create missing inventory item so delivery receipt is ALWAYS counted into inventory
+        const generatedSku = `DEL-${Date.now().toString(36).slice(-4).toUpperCase()}-${appliedResults.length + 1}`;
+        const itemUnit = it.unit || 'kg';
+        const lineCost = Math.round(netUnitPrice * netQty * 100) / 100;
+
+        const { data: createdItem, error: createErr } = await client
+          .from('inventory_items')
+          .insert({
+            store_id: storeId,
+            sku: generatedSku,
+            name: it.description,
+            unit: itemUnit,
+            physical_stock: netQty,
+            theoretical_stock: netQty,
+            target_stock: Math.max(10, Math.round(netQty * 1.5)),
+            safety_stock: Math.max(2, Math.round(netQty * 0.25)),
+            cost_per_unit: netUnitPrice,
+            is_active: true,
+          })
+          .select('id, name, sku, physical_stock, theoretical_stock, unit, cost_per_unit')
+          .single();
+
+        if (!createErr && createdItem) {
+          inventoryList.push(createdItem);
+          const txNumber = `REC-${now.slice(0, 10).replace(/-/g, '')}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+          await client.from('inventory_transactions').insert({
+            store_id: storeId,
+            item_id: createdItem.id,
+            transaction_number: txNumber,
+            transaction_type: 'PURCHASE_RECEIPT',
+            delta: netQty,
+            previous_stock: 0,
+            new_stock: netQty,
+            cost_impact: lineCost,
+            actor_id: actorId,
+            reference_type: 'OCR_DOCUMENT',
+            reference_id: documentId,
+            note: `Delivery Receipt auto-created & counted item (NET, Doc: ${documentId})`,
+          });
+
+          appliedResults.push({
+            itemId: createdItem.id,
+            itemName: createdItem.name,
+            delta: netQty,
+            unit: createdItem.unit || itemUnit,
+            costEur: lineCost,
+            netUnitPrice,
+            theoreticalBefore: 0,
+            theoreticalAfter: netQty,
+            createdNewItem: true,
+          });
+        } else {
+          this.logger.warn(
+            `Could not auto-create inventory item '${it.description}': ${createErr?.message}`,
+          );
+        }
       }
     }
 

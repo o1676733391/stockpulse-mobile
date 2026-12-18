@@ -7,6 +7,7 @@ import { CommonModule } from './common/common.module';
 import { appConfig, gcpConfig, geminiConfig, supabaseConfig, validate } from './config';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
+import { InboundEmailModule } from './inbound-email/inbound-email.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { InvitationsModule } from './invitations/invitations.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -40,6 +41,7 @@ import { UsersModule } from './users/users.module';
     ProcurementModule,
     SuppliersModule,
     OcrModule,
+    InboundEmailModule,
     NotificationsModule,
     AuditModule,
     AnalyticsModule,

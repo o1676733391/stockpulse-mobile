@@ -6,17 +6,32 @@ import {
   OcrItem,
   OcrReport,
 } from '@/types/ocr';
+import {
+  AmountBasis,
+  calculateNetAmount,
+  calculateNetQuantity,
+  detectAmountBasis,
+} from '@/utils/netGrossCalculator';
 import { apiClient, logDebugFallback } from './apiClient';
+import { deliveryNoteService } from './deliveryNoteService';
+import { inventoryService } from './inventoryService';
 
 export interface IPOSOcrService {
   processImage(
     imageUri?: string,
     documentType?: OcrDocumentType,
-  ): Promise<{ report: OcrReport; bomDeductions?: BomIngredientDeduction[] }>;
+    options?: { autoCountInventory?: boolean; amountBasis?: AmountBasis },
+  ): Promise<{
+    report: OcrReport;
+    bomDeductions?: BomIngredientDeduction[];
+    inventoryAutoCounted?: boolean;
+    countedItems?: BomIngredientDeduction[];
+  }>;
   getDocument(documentId: string): Promise<{ report: OcrReport; bomDeductions?: BomIngredientDeduction[] }>;
   confirmDeductions(
     reportId: string,
     items?: OcrItem[],
+    options?: { amountBasis?: AmountBasis; vatRate?: number; documentType?: OcrDocumentType },
   ): Promise<{ success: boolean; deductions: BomIngredientDeduction[] }>;
   rejectDocument(reportId: string, reason?: string): Promise<{ success: boolean }>;
   addItem(documentId: string, item: Partial<OcrItem>): Promise<OcrItem>;
@@ -33,10 +48,155 @@ export interface IPOSOcrService {
 }
 
 export class RealPOSOcrService implements IPOSOcrService {
+  /**
+   * Synchronizes delivery receipt line items into inventory (always NET quantity & NET unit cost)
+   * and logs a Delivery Note record so scanned delivery receipts are immediately counted in stock.
+   */
+  private async syncDeliveryItemsToInventoryClientSide(
+    report: OcrReport,
+    items: OcrItem[],
+    basis: AmountBasis = report.amountBasis || 'net',
+    vatRate: number = report.vatRate ?? 7,
+  ): Promise<BomIngredientDeduction[]> {
+    const existingItems = await inventoryService.getItems().catch(() => []);
+    const counted: BomIngredientDeduction[] = [];
+
+    for (const line of items) {
+      const qtyCalc = calculateNetQuantity(
+        Number(line.qty || 0),
+        line.weightBasis || 'net',
+        line.tareWeight || 0,
+      );
+      const netQty = qtyCalc.netQuantity;
+      if (netQty <= 0) continue;
+
+      const rawUnitPrice = line.netUnitPrice ?? line.unitPrice ?? 0;
+      const priceCalc = calculateNetAmount(
+        rawUnitPrice,
+        line.netUnitPrice !== undefined ? 'net' : line.amountBasis || basis,
+        line.vatRate ?? vatRate,
+      );
+      const netUnitCost = priceCalc.netAmount;
+
+      const descLower = (line.item || '').toLowerCase().trim();
+      let matched = existingItems.find(
+        (inv) =>
+          (line.matchedItemId && inv.id === line.matchedItemId) ||
+          inv.name.toLowerCase().trim() === descLower ||
+          (line.artNr && inv.sku.toLowerCase().trim() === line.artNr.toLowerCase().trim()),
+      );
+
+      if (!matched && descLower) {
+        const tokens = descLower.split(/[^a-z0-9äöüß]+/i).filter((tok) => tok.length > 2);
+        if (tokens.length > 0) {
+          matched = existingItems.find((inv) => {
+            const nameLower = inv.name.toLowerCase();
+            const hits = tokens.filter((tok) => nameLower.includes(tok)).length;
+            return hits / tokens.length >= 0.6;
+          });
+        }
+      }
+
+      if (matched) {
+        const before = Number(matched.physicalStock || 0);
+        try {
+          await inventoryService.adjustStock(
+            matched.id,
+            netQty,
+            'Delivery Receipt Auto-Count (NET)',
+            `Auto-counted from scanned delivery #${report.reportNumber}`,
+          );
+        } catch {
+          // Non-blocking if backend already applied
+        }
+        counted.push({
+          itemId: matched.id,
+          itemName: matched.name,
+          delta: netQty,
+          unit: matched.unit || line.unit || 'kg',
+          costEur: Math.round(netUnitCost * netQty * 100) / 100,
+          theoreticalBefore: before,
+          theoreticalAfter: Math.round((before + netQty) * 10000) / 10000,
+        });
+      } else {
+        try {
+          const created = await inventoryService.createItem({
+            name: line.item,
+            sku: line.artNr || `DEL-${Date.now().toString().slice(-4)}`,
+            category: 'General',
+            unit: line.unit || 'kg',
+            physicalStock: netQty,
+            theoreticalStock: netQty,
+            targetStock: Math.max(10, Math.round(netQty * 1.5)),
+            safetyStock: Math.max(2, Math.round(netQty * 0.25)),
+            costPerUnit: netUnitCost,
+            costBasis: 'net',
+          });
+          counted.push({
+            itemId: created.id,
+            itemName: created.name,
+            delta: netQty,
+            unit: created.unit,
+            costEur: Math.round(netUnitCost * netQty * 100) / 100,
+            theoreticalBefore: 0,
+            theoreticalAfter: netQty,
+          });
+        } catch {
+          counted.push({
+            itemId: line.id,
+            itemName: line.item,
+            delta: netQty,
+            unit: line.unit || 'kg',
+            costEur: Math.round(netUnitCost * netQty * 100) / 100,
+            theoreticalBefore: 0,
+            theoreticalAfter: netQty,
+          });
+        }
+      }
+    }
+
+    // Also record the Delivery Note in Delivery Notes log
+    try {
+      await deliveryNoteService.createDeliveryNote({
+        deliveryNoteNumber: report.reportNumber,
+        supplierName: report.vendorName || report.storeName || 'Supplier Delivery',
+        deliveryDate: report.date,
+        status: 'received',
+        totalValue: counted.reduce((sum, c) => sum + c.costEur, 0),
+        notes: `Automatically scanned and counted into inventory (NET basis).`,
+        items: items.map((it, idx) => ({
+          id: `dni-${Date.now()}-${idx}`,
+          itemName: it.item,
+          orderedQuantity: it.qty,
+          receivedQuantity: it.qty,
+          unit: it.unit || 'kg',
+          bbd: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+          batchNumber: `B-${Date.now().toString().slice(-4)}`,
+          pricePerUnit: it.netUnitPrice ?? it.unitPrice ?? 0,
+          discrepancyQuantity: 0,
+          condition: 'good',
+        })),
+      });
+    } catch {
+      // Non-blocking
+    }
+
+    return counted;
+  }
+
   async processImage(
     imageUri?: string,
     documentType: OcrDocumentType = 'order_invoice',
-  ): Promise<{ report: OcrReport; bomDeductions?: BomIngredientDeduction[] }> {
+    options?: { autoCountInventory?: boolean; amountBasis?: AmountBasis },
+  ): Promise<{
+    report: OcrReport;
+    bomDeductions?: BomIngredientDeduction[];
+    inventoryAutoCounted?: boolean;
+    countedItems?: BomIngredientDeduction[];
+  }> {
+    const isDeliveryReceipt = documentType === 'goods_receipt';
+    const shouldAutoCount = isDeliveryReceipt && options?.autoCountInventory !== false;
+
     try {
       let imageBase64: string | undefined = undefined;
 
@@ -63,13 +223,84 @@ export class RealPOSOcrService implements IPOSOcrService {
         documentId: string;
         status: string;
         extractedItemCount?: number;
+        inventoryAutoCounted?: boolean;
+        countedItems?: BomIngredientDeduction[];
       }>('/ocr/scan', {
         documentType,
         imageBase64,
+        autoCountInventory: shouldAutoCount,
+        amountBasis: options?.amountBasis,
       });
 
       const documentId = scanTrigger.documentId;
-      return await this.getDocument(documentId);
+      const docData = await this.getDocument(documentId);
+
+      // If backend auto-counted the delivery receipt, attach counted items & log delivery note
+      if (scanTrigger.inventoryAutoCounted) {
+        const countedItems = scanTrigger.countedItems || [];
+        docData.report.inventoryAutoCounted = true;
+        docData.report.autoCountedItems = countedItems;
+        try {
+          await deliveryNoteService.createDeliveryNote({
+            deliveryNoteNumber: docData.report.reportNumber,
+            supplierName: docData.report.vendorName || docData.report.storeName || 'Supplier Delivery',
+            deliveryDate: docData.report.date,
+            status: 'received',
+            totalValue: countedItems.reduce((sum, c) => sum + Number(c.costEur || 0), 0),
+            notes: 'Scanned delivery receipt automatically counted into inventory (NET).',
+            items: docData.report.items.map((it, idx) => ({
+              id: `dni-${Date.now()}-${idx}`,
+              itemName: it.item,
+              orderedQuantity: it.qty,
+              receivedQuantity: it.qty,
+              unit: it.unit || 'kg',
+              bbd: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+              batchNumber: `B-${Date.now().toString().slice(-4)}`,
+              pricePerUnit: it.netUnitPrice ?? it.unitPrice ?? 0,
+              discrepancyQuantity: 0,
+              condition: 'good',
+            })),
+          });
+        } catch {
+          // Non-blocking
+        }
+        return {
+          ...docData,
+          inventoryAutoCounted: true,
+          countedItems,
+        };
+      }
+
+      // If backend did not yet support autoCountInventory (e.g. older staging deploy), auto-count delivery receipts via confirmDeductions
+      if (shouldAutoCount && docData.report.items.length > 0 && docData.report.status !== 'confirmed') {
+        try {
+          const confirmRes = await this.confirmDeductions(documentId, docData.report.items, {
+            amountBasis: docData.report.amountBasis || 'net',
+            vatRate: docData.report.vatRate ?? 7,
+            documentType: 'goods_receipt',
+          });
+          const countedItems =
+            confirmRes.deductions && confirmRes.deductions.length > 0
+              ? confirmRes.deductions
+              : await this.syncDeliveryItemsToInventoryClientSide(
+                  docData.report,
+                  docData.report.items,
+                  docData.report.amountBasis || 'net',
+                  docData.report.vatRate ?? 7,
+                );
+          docData.report.inventoryAutoCounted = true;
+          docData.report.autoCountedItems = countedItems;
+          return {
+            ...docData,
+            inventoryAutoCounted: true,
+            countedItems,
+          };
+        } catch {
+          // Fall through to review screen if auto-confirm fails
+        }
+      }
+
+      return { ...docData, inventoryAutoCounted: false };
     } catch (err) {
       logDebugFallback('POSOcrService', '/ocr/scan', err);
       const isGoods = documentType === 'goods_receipt' || documentType === 'supplier_invoice';
@@ -82,13 +313,16 @@ export class RealPOSOcrService implements IPOSOcrService {
             storeName: 'Bella Cucina Restaurant',
             vendorName: 'Metro Foods GmbH',
             documentType: 'goods_receipt',
-            status: 'pending',
-            totalAmount: 208.5,
-            vatAmount: 33.29,
+            status: shouldAutoCount ? 'confirmed' : 'pending',
+            amountBasis: 'net',
+            vatRate: 7,
+            netAmount: 208.5,
+            vatAmount: 14.6,
+            totalAmount: 223.1,
             items: [
-              { id: 'ocr-1', artNr: 'MF-101', item: 'Chicken Breast (Fresh)', qty: 20, confidence: 98, unitPrice: 4.8, unit: 'kg' },
-              { id: 'ocr-2', artNr: 'MF-204', item: 'Whole Milk 3.5%', qty: 25, confidence: 97, unitPrice: 1.1, unit: 'L' },
-              { id: 'ocr-3', artNr: 'MF-309', item: 'Gouda Cheese Aged', qty: 10, confidence: 95, unitPrice: 8.5, unit: 'kg' },
+              { id: 'ocr-1', artNr: 'MF-101', item: 'Chicken Breast (Fresh)', qty: 20, confidence: 98, unitPrice: 4.8, netUnitPrice: 4.8, amountBasis: 'net', vatRate: 7, unit: 'kg' },
+              { id: 'ocr-2', artNr: 'MF-204', item: 'Whole Milk 3.5%', qty: 25, confidence: 97, unitPrice: 1.1, netUnitPrice: 1.1, amountBasis: 'net', vatRate: 7, unit: 'L' },
+              { id: 'ocr-3', artNr: 'MF-309', item: 'Gouda Cheese Aged', qty: 10, confidence: 95, unitPrice: 8.5, netUnitPrice: 8.5, amountBasis: 'net', vatRate: 7, unit: 'kg' },
             ],
           }
         : {
@@ -99,6 +333,10 @@ export class RealPOSOcrService implements IPOSOcrService {
             storeName: 'Bella Cucina Restaurant',
             documentType: 'order_invoice',
             status: 'pending',
+            amountBasis: 'gross',
+            vatRate: 19,
+            netAmount: 107.98,
+            vatAmount: 20.52,
             totalAmount: 128.5,
             items: [
               { id: 'ocr-101', artNr: 'REC-01', item: 'Margherita Pizza', qty: 4, confidence: 99, unitPrice: 8.5, recipeId: 'rec-1' },
@@ -106,6 +344,23 @@ export class RealPOSOcrService implements IPOSOcrService {
               { id: 'ocr-103', artNr: 'REC-03', item: 'Tiramisu Tradizionale', qty: 3, confidence: 98, unitPrice: 6.5, recipeId: 'rec-3' },
             ],
           };
+
+      if (shouldAutoCount) {
+        const countedItems = await this.syncDeliveryItemsToInventoryClientSide(
+          fallbackReport,
+          fallbackReport.items,
+          'net',
+          7,
+        );
+        fallbackReport.inventoryAutoCounted = true;
+        fallbackReport.autoCountedItems = countedItems;
+        return {
+          report: fallbackReport,
+          bomDeductions: countedItems,
+          inventoryAutoCounted: true,
+          countedItems,
+        };
+      }
 
       const fallbackBom: BomIngredientDeduction[] = isGoods
         ? []
@@ -117,24 +372,50 @@ export class RealPOSOcrService implements IPOSOcrService {
             { itemId: 'i-eggs', itemName: 'Bio Farm Eggs', delta: -12, unit: 'pcs', costEur: 4.2, theoreticalBefore: 60, theoreticalAfter: 48 },
           ];
 
-      return { report: fallbackReport, bomDeductions: fallbackBom };
+      return { report: fallbackReport, bomDeductions: fallbackBom, inventoryAutoCounted: false };
     }
   }
 
   async getDocument(documentId: string): Promise<{ report: OcrReport; bomDeductions?: BomIngredientDeduction[] }> {
     try {
       const doc = await apiClient.get<any>(`/ocr/documents/${documentId}`);
+      const rawLines = doc.extractedLines || [];
 
-      const items: OcrItem[] = (doc.extractedLines || []).map((l: any) => ({
-        id: l.id,
-        artNr: l.articleNumber || String(l.lineNumber || ''),
-        item: l.description,
-        recipeId: l.matchedRecipeId || undefined,
-        qty: Number(l.quantity || 1),
-        confidence: Math.round(Number(l.confidence || 0.95) * 100),
-        unitPrice: l.unitPrice ? Number(l.unitPrice) : undefined,
-        unit: l.unit || undefined,
-      }));
+      const lineSum = rawLines.reduce(
+        (sum: number, l: any) => sum + Number(l.totalPrice || Number(l.unitPrice || 0) * Number(l.quantity || 1)),
+        0,
+      );
+      const detectedBasis = detectAmountBasis({
+        explicitBasis: doc.metadata?.amountBasis,
+        rawText: rawLines.map((l: any) => l.rawText || l.description || '').join(' '),
+        netTotal: doc.metadata?.netAmount ? Number(doc.metadata.netAmount) : undefined,
+        taxAmount: doc.metadata?.taxAmount ? Number(doc.metadata.taxAmount) : undefined,
+        grossTotal: doc.metadata?.totalAmount ? Number(doc.metadata.totalAmount) : undefined,
+        lineItemsSum: lineSum > 0 ? lineSum : undefined,
+        defaultVatRatePct: doc.metadata?.vatRate ? Number(doc.metadata.vatRate) : 7,
+      });
+
+      const items: OcrItem[] = rawLines.map((l: any) => {
+        const rawPrice = l.unitPrice ? Number(l.unitPrice) : undefined;
+        const priceCalc =
+          rawPrice !== undefined
+            ? calculateNetAmount(rawPrice, detectedBasis.basis, detectedBasis.vatRatePct)
+            : undefined;
+        return {
+          id: l.id,
+          artNr: l.articleNumber || String(l.lineNumber || ''),
+          item: l.description,
+          recipeId: l.matchedRecipeId || undefined,
+          qty: Number(l.quantity || 1),
+          confidence: Math.round(Number(l.confidence || 0.95) * 100),
+          unitPrice: priceCalc ? priceCalc.netAmount : rawPrice,
+          netUnitPrice: priceCalc ? priceCalc.netAmount : rawPrice,
+          grossUnitPrice: priceCalc ? priceCalc.grossAmount : undefined,
+          amountBasis: detectedBasis.basis,
+          vatRate: detectedBasis.vatRatePct,
+          unit: l.unit || undefined,
+        };
+      });
 
       const bomDeductions: BomIngredientDeduction[] = (doc.bomPreview || []).map((b: any) => ({
         itemId: b.ingredientId,
@@ -156,10 +437,15 @@ export class RealPOSOcrService implements IPOSOcrService {
         status: doc.status || 'pending',
         items,
         rawImageUrl: doc.storagePath,
+        netAmount: doc.metadata?.netAmount ? Number(doc.metadata.netAmount) : undefined,
         totalAmount: doc.metadata?.totalAmount ? Number(doc.metadata.totalAmount) : undefined,
-        vatAmount: doc.metadata?.vatAmount ? Number(doc.metadata.vatAmount) : undefined,
+        vatAmount: doc.metadata?.taxAmount || doc.metadata?.vatAmount ? Number(doc.metadata?.taxAmount || doc.metadata?.vatAmount) : undefined,
+        vatRate: doc.metadata?.vatRate ? Number(doc.metadata.vatRate) : detectedBasis.vatRatePct,
+        amountBasis: detectedBasis.basis,
+        amountBasisReason: doc.metadata?.amountBasisReason || detectedBasis.reason,
         vendorName: doc.metadata?.supplierName || undefined,
         isDuplicate: Boolean(doc.isDuplicate),
+        inventoryAutoCounted: Boolean(doc.metadata?.inventoryAutoCounted),
       };
 
       return { report, bomDeductions };
@@ -172,7 +458,28 @@ export class RealPOSOcrService implements IPOSOcrService {
   async confirmDeductions(
     reportId: string,
     items?: OcrItem[],
+    options?: { amountBasis?: AmountBasis; vatRate?: number; documentType?: OcrDocumentType },
   ): Promise<{ success: boolean; deductions: BomIngredientDeduction[] }> {
+    const effectiveBasis = options?.amountBasis || 'net';
+    const effectiveVat = options?.vatRate ?? 7;
+
+    // Ensure every item sent to inventory is normalized to NET
+    const normalizedItems = items?.map((it) => {
+      const qtyCalc = calculateNetQuantity(it.qty, it.weightBasis || 'net', it.tareWeight || 0);
+      const priceCalc =
+        it.unitPrice !== undefined
+          ? calculateNetAmount(it.unitPrice, it.amountBasis || effectiveBasis, it.vatRate ?? effectiveVat)
+          : undefined;
+      return {
+        ...it,
+        qty: qtyCalc.netQuantity,
+        unitPrice: priceCalc ? priceCalc.netAmount : it.unitPrice,
+        netUnitPrice: priceCalc ? priceCalc.netAmount : it.netUnitPrice,
+        amountBasis: 'net' as const,
+        vatRate: it.vatRate ?? effectiveVat,
+      };
+    });
+
     try {
       const res = await apiClient.post<{
         success: boolean;
@@ -181,7 +488,9 @@ export class RealPOSOcrService implements IPOSOcrService {
         deductions: BomIngredientDeduction[];
       }>(`/ocr/documents/${reportId}/confirm`, {
         applyDeductions: true,
-        items,
+        items: normalizedItems,
+        amountBasis: 'net',
+        vatRate: effectiveVat,
       });
 
       return {

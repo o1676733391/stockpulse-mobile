@@ -66,7 +66,9 @@
     "item": "Artikel",
     "you": "DU",
     "order": "Bestellung",
-    "orders": "Bestellungen"
+    "orders": "Bestellungen",
+    "next": "Weiter",
+    "paused": "Pausiert"
   },
   "navigation": {
     "home": "Übersicht",
@@ -778,7 +780,15 @@
       "deleteConfirmMessage": "Möchten Sie diesen Scan-Eintrag wirklich löschen?",
       "deleteWithRollback": "Lagerbuchung stornieren & löschen",
       "deleteRecordOnly": "Nur Eintrag löschen"
-    }
+    },
+    "deliveryAutoCountedTitle": "Automatisch ins Inventar gezählt",
+    "autoCountedBadge": "Auto-Gezählt",
+    "countedItemsLabel": "Gezählte Artikel (Netto)",
+    "totalInboundUnitsLabel": "Netto-Einheiten verbucht",
+    "revertAutoCountTitle": "Bestandsbuchung rückgängig machen?",
+    "revertAutoCountDesc": "Die automatisch aus diesem Lieferschein verbuchten Mengen werden zurückgesetzt.",
+    "revertAction": "Buchung rückgängig",
+    "revertSuccess": "Die Bestandsänderungen wurden rückgängig gemacht."
   },
   "recipes": {
     "title": "Rezepte & Stücklisten",
@@ -960,7 +970,12 @@
     "pushToPoqSuccess": "Fehlmengen zu Bestellempfehlungen hinzugefügt!",
     "searchPlaceholder": "Veranstaltungen nach Titel oder Ort suchen...",
     "emptyState": "Keine Veranstaltungen geplant",
-    "emptyStateDesc": "Planen Sie Catering-Events, um automatische Zutatenmengen zu berechnen."
+    "emptyStateDesc": "Planen Sie Catering-Events, um automatische Zutatenmengen zu berechnen.",
+    "modalTitle": "Catering-Event planen",
+    "modalSubtitle": "Erstellen Sie ein Bankett oder Event zur automatischen Stücklisten-Berechnung",
+    "eventNameLabel": "Eventname",
+    "eventNamePlaceholder": "z. B. Firmen-Gala Bankett",
+    "scheduleAndCalculate": "Planen & Bedarf berechnen"
   },
   "recipeTools": {
     "title": "Rezept- & Menü-Tools",
@@ -1229,5 +1244,58 @@
     "loggedLosses": "Erfasste Verluste",
     "cancelledOrders": "Stornierte Bestellungen",
     "preppedWaste": "Bereits zubereiteter Abfall"
+  },
+  "netGross": {
+    "inventoryAlwaysNet": "Inventarwert: Immer Netto (exkl. MwSt.)",
+    "grossDetected": "Brutto → Netto",
+    "netDetected": "Netto",
+    "grossConvertHint": "Belegpreise als Brutto erkannt (inkl. {{vat}}% MwSt.). Für das Inventar automatisch auf Netto umgerechnet.",
+    "netConfirmHint": "Belegpreise sind Netto (exkl. MwSt.) und werden direkt ins Inventar übernommen.",
+    "netLabel": "Netto",
+    "grossLabel": "Brutto",
+    "netShort": "Netto",
+    "grossShort": "Brutto",
+    "grossTareLabel": "Brutto (Tara)",
+    "priceInputBasis": "Preiseingabe",
+    "weightInputBasis": "Menge / Gewicht",
+    "tareWeightLabel": "Behälter / Tara",
+    "computedNetCost": "Gespeicherter Netto-Preis: {{net}} (exkl. {{vat}}% MwSt.)",
+    "recordedNetQty": "Verbucht Netto: {{qty}} {{unit}}",
+    "convertedGrossToNet": "Brutto → Netto ({{vat}}% MwSt. abgezogen)",
+    "bookedAsNet": "Als Netto verbucht (exkl. MwSt.)",
+    "inventoryValuationBasis": "Inventar-Berechnungsbasis",
+    "alwaysNetBadge": "Immer Netto (exkl. MwSt.)"
+  },
+  "inboundEmail": {
+    "title": "Direkte Lieferanten-E-Mail",
+    "subtitle": "Rechnungen & Lieferscheine direkt per E-Mail in die App empfangen",
+    "bannerTitle": "Direkter E-Mail-Eingang für Lieferanten",
+    "bannerSub": "Lieferanten senden Rechnungen & Lieferscheine direkt an Ihre Adresse (z. B. invoice@test2.com)",
+    "deliveryBannerTitle": "E-Mail-Lieferscheine → Automatisches Inventar",
+    "deliveryBannerSub": "Richten Sie Ihre direkte Adresse ein (z. B. invoice@test2.com), um Lieferungen automatisch (Netto) ins Inventar zu zählen",
+    "addressCardTitle": "Lieferanten-Postfachadresse",
+    "addressCardSub": "Lieferanten senden PDF-Rechnungen & Lieferscheine direkt hierher zum automatischen Import.",
+    "shareBtn": "Teilen",
+    "shareTitle": "StockPulse Rechnungs-E-Mail-Adresse",
+    "shareMessage": "Bitte senden Sie alle Rechnungen und Lieferscheine direkt an: {{email}}",
+    "invalidEmailTitle": "Ungültige E-Mail-Adresse",
+    "invalidEmailDesc": "Bitte geben Sie eine gültige E-Mail-Adresse ein (z. B. invoice@test2.com).",
+    "emailUpdatedMsg": "Lieferanten können Rechnungen und Lieferscheine nun direkt an {{email}} senden.",
+    "autoCountRuleTitle": "Lieferscheine automatisch ins Inventar zählen",
+    "autoCountRuleSub": "Per E-Mail empfangene Lieferungen werden automatisch dem Lagerbestand hinzugefügt.",
+    "netOnlyRuleTitle": "Immer Netto-Inventarbeträge berechnen",
+    "netOnlyRuleSub": "Erkennt automatisch Netto vs. Brutto und zieht die MwSt. vor der Bestandsbuchung ab.",
+    "webhookEndpointLabel": "E-Mail-Weiterleitungs-Webhook",
+    "testReceiveTitle": "Direkten E-Mail-Empfang testen",
+    "testReceiveSub": "Simuliert einen Brutto-Beleg an {{email}}, um Netto-Umrechnung & automatische Bestandszählung zu prüfen.",
+    "testDeliveryNoteBtn": "Lieferschein testen",
+    "testInvoiceBtn": "Rechnung testen",
+    "testDeliverySuccessTitle": "Lieferschein empfangen & gezählt",
+    "testDeliverySuccessDesc": "Empfangen an {{email}}. {{count}} Artikel automatisch als Netto ({{net}}) ins Inventar gezählt.",
+    "testInvoiceSuccessTitle": "Lieferantenrechnung empfangen",
+    "testInvoiceSuccessDesc": "Empfangen an {{email}}. Brutto → Netto ({{net}}) umgerechnet und unter Rechnungen gespeichert.",
+    "emptyTitle": "Noch keine Lieferanten-E-Mails empfangen",
+    "emptySub": "Teilen Sie {{email}} mit Ihren Lieferanten. Rechnungen und Lieferscheine erscheinen hier automatisch.",
+    "countedInInventory": "{{count}} im Bestand gezählt"
   }
 }

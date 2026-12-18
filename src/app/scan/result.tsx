@@ -4,9 +4,11 @@ import { VectorIcon } from '@/components/ui/icons';
 import { SectionHeader } from '@/components/ui/section-header';
 import { Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useI18n } from '@/i18n/I18nContext';
+import { ocrService } from '@/services/ocrService';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,20 +21,60 @@ export default function OCRResultScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
+    reportId?: string;
     totalPortions?: string;
     menuItemCount?: string;
     deductionsJson?: string;
     reportNumber?: string;
     date?: string;
     documentType?: string;
+    autoCounted?: string;
+    amountBasis?: string;
+    vatRate?: string;
   }>();
   const { t, formatCurrency } = useI18n();
+  const [reverting, setReverting] = useState(false);
 
   const isGoodsReceipt = params.documentType === 'goods_receipt';
+  const isAutoCounted = params.autoCounted === 'true';
+  const detectedBasis = params.amountBasis === 'gross' ? 'gross' : 'net';
+  const vatRate = params.vatRate || '7';
   const portionsSold = params.totalPortions || '0';
   const menuCount = params.menuItemCount || '0';
   const reportNumber = params.reportNumber || (isGoodsReceipt ? 'GR-RECEIPT' : 'POS-REPORT');
   const reportDate = params.date || new Date().toISOString().slice(0, 10);
+
+  const handleRevertAutoCount = () => {
+    if (!params.reportId) return;
+    Alert.alert(
+      t('scan.revertAutoCountTitle', { defaultValue: 'Undo Inventory Count?' }),
+      t('scan.revertAutoCountDesc', {
+        defaultValue: 'This will roll back the quantities automatically added from this delivery receipt.',
+      }),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('scan.revertAction', { defaultValue: 'Undo Count' }),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setReverting(true);
+              await ocrService.revertDocument(params.reportId!, 'Reverted by user after auto-count');
+              Alert.alert(
+                t('common.done', { defaultValue: 'Done' }),
+                t('scan.revertSuccess', { defaultValue: 'Inventory stock changes were rolled back.' }),
+              );
+              router.replace('/(tabs)/scan' as any);
+            } catch (err: any) {
+              Alert.alert('Error', err?.message || 'Unable to revert inventory count');
+            } finally {
+              setReverting(false);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   const deductions = useMemo(() => {
     if (params.deductionsJson) {
@@ -67,14 +109,28 @@ export default function OCRResultScreen() {
             <View style={styles.titleWithIcon}>
               <VectorIcon name="CheckCircle2" size={22} color={Colors.brand.primary} />
               <Text style={styles.headerTitle}>
-                {isGoodsReceipt ? t('scan.goodsReceivedTitle') : t('scan.resultTitle')}
+                {isGoodsReceipt
+                  ? isAutoCounted
+                    ? t('scan.deliveryAutoCountedTitle', { defaultValue: 'Auto-Counted into Inventory' })
+                    : t('scan.goodsReceivedTitle')
+                  : t('scan.resultTitle')}
               </Text>
             </View>
             <Text style={styles.headerSub}>
-              {reportDate} · #{reportNumber} · Stock Ledger Updated
+              {reportDate} · #{reportNumber} ·{' '}
+              {detectedBasis === 'gross'
+                ? t('netGross.convertedGrossToNet', {
+                    vat: vatRate,
+                    defaultValue: `Gross → Net (${vatRate}% VAT deducted)`,
+                  })
+                : t('netGross.bookedAsNet', { defaultValue: 'Booked as Net (excl. VAT)' })}
             </Text>
           </View>
-          <Badge variant="green">{t('stockCount.status.completed')}</Badge>
+          <Badge variant="green">
+            {isAutoCounted
+              ? t('scan.autoCountedBadge', { defaultValue: 'Auto-Counted' })
+              : t('stockCount.status.completed')}
+          </Badge>
         </View>
 
         {/* 2-Stat Metric Grid */}
@@ -82,13 +138,17 @@ export default function OCRResultScreen() {
           <View style={styles.statBoxGreen}>
             <Text style={styles.statValueGreen}>{menuCount}</Text>
             <Text style={styles.statLabelGreen}>
-              {isGoodsReceipt ? 'Received Items' : t('scan.reviewStats.detected')}
+              {isGoodsReceipt
+                ? t('scan.countedItemsLabel', { defaultValue: 'Counted Items (Net)' })
+                : t('scan.reviewStats.detected')}
             </Text>
           </View>
           <View style={styles.statBoxBlue}>
             <Text style={styles.statValueBlue}>{portionsSold}</Text>
             <Text style={styles.statLabelBlue}>
-              {isGoodsReceipt ? 'Total Inbound Units' : t('scan.totalPortionsSold')}
+              {isGoodsReceipt
+                ? t('scan.totalInboundUnitsLabel', { defaultValue: 'Total Net Units Added' })
+                : t('scan.totalPortionsSold')}
             </Text>
           </View>
         </View>
@@ -207,6 +267,24 @@ export default function OCRResultScreen() {
         >
           <Text style={styles.secondaryBtnText}>{t('scan.retakeButton')}</Text>
         </Pressable>
+
+        {isAutoCounted && params.reportId && (
+          <Pressable
+            onPress={handleRevertAutoCount}
+            disabled={reverting}
+            style={({ pressed }) => [
+              styles.secondaryBtn,
+              { borderColor: '#fecaca', backgroundColor: '#fef2f2' },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.secondaryBtnText, { color: Colors.critical.dark }]}>
+              {reverting
+                ? t('common.loading')
+                : t('scan.revertAction', { defaultValue: 'Undo Auto-Count' })}
+            </Text>
+          </Pressable>
+        )}
       </View>
     </View>
   );

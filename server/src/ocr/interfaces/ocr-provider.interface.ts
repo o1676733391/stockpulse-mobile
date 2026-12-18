@@ -11,9 +11,18 @@ export interface RawOcrLineItem {
   description: string;
   articleNumber?: string;
   quantity: number;
+  unit?: string;
   unitPrice?: number;
   totalPrice?: number;
   confidence: number;
+  amountBasis?: 'net' | 'gross';
+  vatRate?: number;
+  netUnitPrice?: number;
+  grossUnitPrice?: number;
+  weightBasis?: 'net' | 'gross';
+  grossQuantity?: number;
+  tareWeight?: number;
+  netQuantity?: number;
 }
 
 export interface RawOcrMetadata {
@@ -24,6 +33,14 @@ export interface RawOcrMetadata {
   netAmount?: number;
   taxAmount?: number;
   totalAmount?: number;
+  amountBasis?: 'net' | 'gross';
+  vatRate?: number;
+  amountBasisReason?: string;
+  inventoryAutoCounted?: boolean;
+  autoCountedAt?: string;
+  sourceChannel?: 'mobile_scan' | 'email_inbound' | 'document_import';
+  senderEmail?: string;
+  recipientEmail?: string;
 }
 
 export interface RawOcrExtractionResult {

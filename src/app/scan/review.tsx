@@ -12,6 +12,7 @@ import { ocrService } from '@/services/ocrService';
 import { Recipe, recipeService } from '@/services/recipeService';
 import { InventoryItem } from '@/types/inventory';
 import { OcrDuplicateCheckResult, OcrItem, OcrReport } from '@/types/ocr';
+import { AmountBasis, calculateNetAmount } from '@/utils/netGrossCalculator';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -52,6 +53,10 @@ export default function OCRReviewScreen() {
     (report?.documentType || params.documentType) === 'goods_receipt';
 
   const [items, setItems] = useState<OcrItem[]>(() => report?.items || []);
+  const [amountBasis, setAmountBasis] = useState<AmountBasis>(
+    () => report?.amountBasis || (isGoodsReceipt ? 'net' : 'gross')
+  );
+  const [vatRate, setVatRate] = useState<number>(() => report?.vatRate ?? (isGoodsReceipt ? 7 : 19));
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
   const [duplicateCheck, setDuplicateCheck] = useState<OcrDuplicateCheckResult | null>(null);
@@ -91,6 +96,8 @@ export default function OCRReviewScreen() {
         if (docResult?.report) {
           setReport(docResult.report);
           setItems(docResult.report.items);
+          if (docResult.report.amountBasis) setAmountBasis(docResult.report.amountBasis);
+          if (docResult.report.vatRate !== undefined) setVatRate(docResult.report.vatRate);
         }
       } catch (err: any) {
         Alert.alert('Load Error', err.message || 'Failed to load document review data');
@@ -255,17 +262,24 @@ export default function OCRReviewScreen() {
 
     try {
       setIsSubmitting(true);
-      const res = await ocrService.confirmDeductions(reportId, items);
+      const res = await ocrService.confirmDeductions(reportId, items, {
+        amountBasis,
+        vatRate,
+        documentType: isGoodsReceipt ? 'goods_receipt' : 'order_invoice',
+      });
 
       router.replace({
         pathname: '/scan/result',
         params: {
+          reportId,
           totalPortions: String(totalPortions),
           menuItemCount: String(activeItems.length),
           deductionsJson: JSON.stringify(res.deductions || []),
           reportNumber: report?.reportNumber || (isGoodsReceipt ? 'GR-REPORT' : 'POS-REPORT'),
           date: report?.date || new Date().toISOString().slice(0, 10),
           documentType: isGoodsReceipt ? 'goods_receipt' : 'order_invoice',
+          amountBasis,
+          vatRate: String(vatRate),
         },
       } as any);
     } catch (err: any) {
@@ -404,6 +418,97 @@ export default function OCRReviewScreen() {
               </View>
             </Card>
 
+            {/* ── Net vs Gross Basis Detection & Inventory Net Enforcement Card ── */}
+            <View style={styles.netGrossCard}>
+              <View style={styles.netGrossTopRow}>
+                <View style={styles.netGrossTitleRow}>
+                  <VectorIcon name="ShieldCheck" size={16} color={Colors.brand.primary} />
+                  <Text style={styles.netGrossTitle}>
+                    {t('netGross.inventoryAlwaysNet', {
+                      defaultValue: 'Inventory Amount: Always Net (excl. VAT)',
+                    })}
+                  </Text>
+                </View>
+                <Badge variant={amountBasis === 'gross' ? 'amber' : 'green'}>
+                  {amountBasis === 'gross'
+                    ? t('netGross.grossDetected', { defaultValue: 'Gross → Net' })
+                    : t('netGross.netDetected', { defaultValue: 'Net' })}
+                </Badge>
+              </View>
+
+              <Text style={styles.netGrossSub}>
+                {amountBasis === 'gross'
+                  ? t('netGross.grossConvertHint', {
+                      vat: vatRate,
+                      defaultValue: `Document prices detected as Gross (incl. ${vatRate}% VAT). Automatically converted to Net for inventory.`,
+                    })
+                  : t('netGross.netConfirmHint', {
+                      defaultValue: 'Document prices are Net (excl. VAT) and booked directly into inventory.',
+                    })}
+              </Text>
+
+              <View style={styles.netGrossControlsRow}>
+                <View style={styles.basisToggleGroup}>
+                  <Pressable
+                    onPress={() => setAmountBasis('net')}
+                    style={[
+                      styles.basisPill,
+                      amountBasis === 'net' && styles.basisPillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.basisPillText,
+                        amountBasis === 'net' && styles.basisPillTextActive,
+                      ]}
+                    >
+                      {t('netGross.netLabel', { defaultValue: 'Net' })}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setAmountBasis('gross')}
+                    style={[
+                      styles.basisPill,
+                      amountBasis === 'gross' && styles.basisPillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.basisPillText,
+                        amountBasis === 'gross' && styles.basisPillTextActive,
+                      ]}
+                    >
+                      {t('netGross.grossLabel', { defaultValue: 'Gross' })}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {amountBasis === 'gross' && (
+                  <View style={styles.vatChipRow}>
+                    {[7, 19, 0].map((rate) => (
+                      <Pressable
+                        key={rate}
+                        onPress={() => setVatRate(rate)}
+                        style={[
+                          styles.vatChip,
+                          vatRate === rate && styles.vatChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.vatChipText,
+                            vatRate === rate && styles.vatChipTextActive,
+                          ]}
+                        >
+                          {rate}%
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </View>
+            </View>
+
             {/* ── Low Confidence Alert Banner ── */}
             {lowConfCount > 0 && (
               <View style={styles.lowConfBanner}>
@@ -428,6 +533,10 @@ export default function OCRReviewScreen() {
               {items.map((item, idx) => {
                 const isLowConf =
                   item.confidence < 90 || (!isGoodsReceipt && !item.recipeId);
+                const priceInfo =
+                  item.unitPrice !== undefined
+                    ? calculateNetAmount(item.unitPrice, amountBasis, vatRate)
+                    : null;
 
                 return (
                   <Card
@@ -450,10 +559,14 @@ export default function OCRReviewScreen() {
                           </Text>
                           <VectorIcon name="Pencil" size={11} color={Colors.neutral.textTertiary} />
                         </View>
-                        {item.unitPrice ? (
+                        {priceInfo ? (
                           <Text style={styles.unitPriceText}>
-                            {formatCurrency(item.unitPrice)}
+                            {t('netGross.netShort', { defaultValue: 'Net' })}:{' '}
+                            {formatCurrency(priceInfo.netAmount)}
                             {item.unit ? ` / ${item.unit}` : ''}
+                            {priceInfo.wasConverted
+                              ? ` (${t('netGross.grossShort', { defaultValue: 'Gross' })} ${formatCurrency(priceInfo.grossAmount)})`
+                              : ''}
                           </Text>
                         ) : null}
                         {!isGoodsReceipt && (
@@ -1138,6 +1251,96 @@ const styles = StyleSheet.create({
   },
   modalButtonsRow: {
     marginTop: Spacing.xs,
+  },
+  netGrossCard: {
+    backgroundColor: '#f0fdf4',
+    borderRadius: Radius.lg,
+    padding: Spacing.md,
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    marginBottom: Spacing.md,
+    gap: Spacing.xs,
+  },
+  netGrossTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.xs,
+  },
+  netGrossTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+  },
+  netGrossTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#065f46',
+    flexShrink: 1,
+  },
+  netGrossSub: {
+    fontSize: 11,
+    color: '#166534',
+    lineHeight: 16,
+  },
+  netGrossControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+    gap: Spacing.sm,
+  },
+  basisToggleGroup: {
+    flexDirection: 'row',
+    backgroundColor: '#ffffff',
+    borderRadius: Radius.full,
+    padding: 3,
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+  },
+  basisPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+  },
+  basisPillActive: {
+    backgroundColor: Colors.brand.primary,
+  },
+  basisPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.neutral.textSecondary,
+  },
+  basisPillTextActive: {
+    color: '#ffffff',
+    fontWeight: '700',
+  },
+  vatChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  vatChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+  },
+  vatChipActive: {
+    backgroundColor: '#fef3c7',
+    borderColor: '#f59e0b',
+  },
+  vatChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.neutral.textSecondary,
+  },
+  vatChipTextActive: {
+    color: '#b45309',
+    fontWeight: '700',
   },
   pressed: {
     opacity: 0.7,

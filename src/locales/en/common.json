@@ -66,7 +66,9 @@
     "item": "Item",
     "you": "YOU",
     "order": "Order",
-    "orders": "Orders"
+    "orders": "Orders",
+    "next": "Next",
+    "paused": "Paused"
   },
   "navigation": {
     "home": "Home",
@@ -778,7 +780,15 @@
       "deleteConfirmMessage": "Are you sure you want to delete this scan record?",
       "deleteWithRollback": "Revert Warehouse & Delete",
       "deleteRecordOnly": "Delete Record Only"
-    }
+    },
+    "deliveryAutoCountedTitle": "Auto-Counted into Inventory",
+    "autoCountedBadge": "Auto-Counted",
+    "countedItemsLabel": "Counted Items (Net)",
+    "totalInboundUnitsLabel": "Total Net Units Added",
+    "revertAutoCountTitle": "Undo Inventory Count?",
+    "revertAutoCountDesc": "This will roll back the quantities automatically added from this delivery receipt.",
+    "revertAction": "Undo Auto-Count",
+    "revertSuccess": "Inventory stock changes were rolled back."
   },
   "recipes": {
     "title": "Recipes & BOM",
@@ -960,7 +970,12 @@
     "pushToPoqSuccess": "Shortages added to POQ recommendations!",
     "searchPlaceholder": "Search events by title or contact...",
     "emptyState": "No Events Scheduled",
-    "emptyStateDesc": "Plan catering events and banquets to automatically calculate ingredient prep needs."
+    "emptyStateDesc": "Plan catering events and banquets to automatically calculate ingredient prep needs.",
+    "modalTitle": "Plan Catering Event",
+    "modalSubtitle": "Create a banquet or event to explode BOM ingredient requirements",
+    "eventNameLabel": "Event Name",
+    "eventNamePlaceholder": "e.g. Annual Tech Gala Banquet",
+    "scheduleAndCalculate": "Schedule & Explode BOM"
   },
   "recipeTools": {
     "title": "Recipe & Menu Tools",
@@ -1229,5 +1244,58 @@
     "loggedLosses": "Logged Losses",
     "cancelledOrders": "Cancelled Orders",
     "preppedWaste": "Prepped Food Wasted"
+  },
+  "netGross": {
+    "inventoryAlwaysNet": "Inventory Amount: Always Net (excl. VAT)",
+    "grossDetected": "Gross → Net",
+    "netDetected": "Net",
+    "grossConvertHint": "Document prices detected as Gross (incl. {{vat}}% VAT). Automatically converted to Net for inventory.",
+    "netConfirmHint": "Document prices are Net (excl. VAT) and booked directly into inventory.",
+    "netLabel": "Net",
+    "grossLabel": "Gross",
+    "netShort": "Net",
+    "grossShort": "Gross",
+    "grossTareLabel": "Gross (Tare)",
+    "priceInputBasis": "Price Input",
+    "weightInputBasis": "Qty / Weight",
+    "tareWeightLabel": "Container / Tare",
+    "computedNetCost": "Saved Inventory Net Cost: {{net}} (excl. {{vat}}% VAT)",
+    "recordedNetQty": "Recorded Net: {{qty}} {{unit}}",
+    "convertedGrossToNet": "Gross → Net ({{vat}}% VAT deducted)",
+    "bookedAsNet": "Booked as Net (excl. VAT)",
+    "inventoryValuationBasis": "Inventory Amount Basis",
+    "alwaysNetBadge": "Always Net (excl. VAT)"
+  },
+  "inboundEmail": {
+    "title": "Direct Supplier Email",
+    "subtitle": "Receive invoices & delivery notes directly in the app",
+    "bannerTitle": "Direct Supplier Email Inbox",
+    "bannerSub": "Suppliers email invoices & delivery notes directly to your store address (e.g. invoice@test2.com)",
+    "deliveryBannerTitle": "Direct Email Delivery Notes → Auto-Inventory",
+    "deliveryBannerSub": "Configure your direct email (e.g. invoice@test2.com) to auto-count deliveries into inventory (Net)",
+    "addressCardTitle": "Supplier Inbox Address",
+    "addressCardSub": "Suppliers email PDF invoices & delivery notes here to import automatically.",
+    "shareBtn": "Share",
+    "shareTitle": "StockPulse Supplier Invoice Email",
+    "shareMessage": "Please send all invoices and delivery notes directly to: {{email}}",
+    "invalidEmailTitle": "Invalid Email Address",
+    "invalidEmailDesc": "Please enter a valid supplier intake email (e.g. invoice@test2.com).",
+    "emailUpdatedMsg": "Suppliers can now send invoices and delivery notes directly to {{email}}.",
+    "autoCountRuleTitle": "Auto-count delivery notes into inventory",
+    "autoCountRuleSub": "Delivered items sent via email are automatically counted into stock.",
+    "netOnlyRuleTitle": "Always calculate Net inventory amounts",
+    "netOnlyRuleSub": "Automatically detects Net vs Gross and deducts VAT before updating inventory.",
+    "webhookEndpointLabel": "Email Forwarding Webhook",
+    "testReceiveTitle": "Test Direct Email Reception",
+    "testReceiveSub": "Simulate a supplier sending a Gross document to {{email}} to verify Net conversion & auto-counting.",
+    "testDeliveryNoteBtn": "Test Delivery Note",
+    "testInvoiceBtn": "Test Invoice",
+    "testDeliverySuccessTitle": "Delivery Note Received & Counted",
+    "testDeliverySuccessDesc": "Received at {{email}}. {{count}} items automatically counted into inventory at Net ({{net}}).",
+    "testInvoiceSuccessTitle": "Supplier Invoice Received",
+    "testInvoiceSuccessDesc": "Received at {{email}}. Converted Gross → Net ({{net}}) and added to Invoices.",
+    "emptyTitle": "No Supplier Emails Received Yet",
+    "emptySub": "Share {{email}} with your suppliers. Invoices and delivery notes arrive here automatically.",
+    "countedInInventory": "{{count}} counted in stock"
   }
 }

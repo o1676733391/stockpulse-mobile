@@ -1,6 +1,13 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { InventoryItem } from '@/types/inventory';
 import { Invoice } from '@/types/invoices';
+import {
+  AmountBasis,
+  calculateNetAmount,
+  calculateNetQuantity,
+  detectAmountBasis,
+} from '@/utils/netGrossCalculator';
+import { deliveryNoteService } from './deliveryNoteService';
 import { inventoryService } from './inventoryService';
 import { invoiceService } from './invoiceService';
 import { upperGroupService } from './upperGroupService';
@@ -26,6 +33,9 @@ export interface DocumentLineItemPreview {
   unitPrice?: number;
   totalPrice?: number;
   vatRate?: number;
+  amountBasis?: AmountBasis;
+  weightBasis?: 'net' | 'gross';
+  tareWeight?: number;
 }
 
 export interface DocumentRecognitionResult {
@@ -47,6 +57,8 @@ export interface DocumentRecognitionResult {
   partnerName?: string;
   documentDate?: string;
   currency: string;
+  amountBasis: AmountBasis;
+  vatRate?: number;
   subtotal?: number;
   taxAmount?: number;
   totalGross?: number;
@@ -68,6 +80,8 @@ export interface AutoAssignmentExecutionResult {
   importedItemsCount?: number;
   createdUpperGroupsCount?: number;
   invoiceId?: string;
+  deliveryNoteId?: string;
+  inventoryAutoCounted?: boolean;
 }
 
 /**
@@ -196,6 +210,10 @@ export function classifyAndParseDocument(file: {
       'Trockenlager & Vorrat',
     ];
 
+    const detectedBasis = detectAmountBasis({ rawText: fileName, defaultVatRatePct: 7 });
+    const rawTotal = previewItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
+    const totalCalc = calculateNetAmount(rawTotal, detectedBasis.basis, detectedBasis.vatRatePct);
+
     return {
       id: docId,
       fileName,
@@ -209,26 +227,33 @@ export function classifyAndParseDocument(file: {
       targetRoute: '/inventory/overview',
       targetBadgeLabel: isDe ? 'Inventarverwaltung' : 'Master Inventory',
       targetDescription: isDe
-        ? 'Wird automatisch in Ihren Betriebsbestand importiert und erstellt fehlende Warengruppen (z. B. Getränke).'
-        : 'Will automatically import articles and create any missing upper groups (e.g. drinks).',
+        ? 'Wird automatisch mit Netto-Beträgen in Ihren Betriebsbestand importiert und erstellt fehlende Warengruppen.'
+        : 'Will automatically import articles at Net amounts and create any missing upper groups.',
       partnerName: isDe ? 'Betriebskatalog / Lieferantenpreisliste' : 'Store Catalog / Wholesaler Price List',
       documentNumber: `CAT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
       documentDate: new Date().toISOString(),
       currency: 'EUR',
+      amountBasis: detectedBasis.basis,
+      vatRate: detectedBasis.vatRatePct,
+      subtotal: totalCalc.netAmount,
+      taxAmount: totalCalc.taxAmount,
+      totalGross: totalCalc.grossAmount,
       itemsCount: previewItems.length,
       previewItems,
       detectedUpperGroups,
-      totalGross: previewItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0),
     };
   }
 
   if (category === 'delivery_note') {
     const previewItems: DocumentLineItemPreview[] = [
-      { id: 'dn-1', name: 'Frische Hähnchenbrustfilets', sku: 'CHK-001', category: 'Frische Erzeugnisse', quantity: 25, unit: 'kg' },
-      { id: 'dn-2', name: 'Rispentomaten Klasse 1', sku: 'TOM-001', category: 'Frische Erzeugnisse', quantity: 30, unit: 'kg' },
-      { id: 'dn-3', name: 'Bio-Vollmilch 3.8%', sku: 'MLK-001', category: 'Molkerei & Eier', quantity: 40, unit: 'L' },
-      { id: 'dn-4', name: 'Mineralwasser Medium 0.75L Kiste (12 Fl.)', sku: 'DRK-WTR-01', category: 'Getränke & Alkoholfrei', quantity: 10, unit: 'crate' },
+      { id: 'dn-1', name: 'Frische Hähnchenbrustfilets', sku: 'CHK-001', category: 'Frische Erzeugnisse', quantity: 25, unit: 'kg', unitPrice: 6.8, totalPrice: 170.0, vatRate: 7 },
+      { id: 'dn-2', name: 'Rispentomaten Klasse 1', sku: 'TOM-001', category: 'Frische Erzeugnisse', quantity: 30, unit: 'kg', unitPrice: 2.1, totalPrice: 63.0, vatRate: 7 },
+      { id: 'dn-3', name: 'Bio-Vollmilch 3.8%', sku: 'MLK-001', category: 'Molkerei & Eier', quantity: 40, unit: 'L', unitPrice: 1.15, totalPrice: 46.0, vatRate: 7 },
+      { id: 'dn-4', name: 'Mineralwasser Medium 0.75L Kiste (12 Fl.)', sku: 'DRK-WTR-01', category: 'Getränke & Alkoholfrei', quantity: 10, unit: 'crate', unitPrice: 9.5, totalPrice: 95.0, vatRate: 19 },
     ];
+    const detectedBasis = detectAmountBasis({ rawText: fileName, defaultVatRatePct: 7 });
+    const rawSum = previewItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
+    const totalCalc = calculateNetAmount(rawSum, detectedBasis.basis, detectedBasis.vatRatePct);
 
     return {
       id: docId,
@@ -241,15 +266,20 @@ export function classifyAndParseDocument(file: {
       categoryLabel: isDe ? 'Lieferschein / Wareneingang' : 'Delivery Note / Dock Receipt',
       confidence,
       targetRoute: '/orders',
-      targetBadgeLabel: isDe ? 'Wareneingang & Bestellungen' : 'Goods Receipt & Orders',
+      targetBadgeLabel: isDe ? 'Wareneingang & Inventar (+Bestand)' : 'Goods Receipt & Auto-Inventory',
       targetDescription: isDe
-        ? 'Wird mit offenen Bestellungen abgeglichen und bucht Wareneingang mit Temperaturprüfung.'
-        : 'Matches open purchase orders and logs received stock with cold-chain check.',
+        ? 'Zählt alle gelieferten Artikel automatisch (Netto) ins Inventar ein und protokolliert den Lieferschein.'
+        : 'Automatically counts all delivered items (Net) into inventory and logs the delivery note.',
       partnerName: 'Transgourmet Frischelogistik',
       documentNumber: `LS-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`,
       documentDate: new Date().toISOString(),
       receivingTemp: '+3.4°C (Kühlkette OK)',
       currency: 'EUR',
+      amountBasis: detectedBasis.basis,
+      vatRate: detectedBasis.vatRatePct,
+      subtotal: totalCalc.netAmount,
+      taxAmount: totalCalc.taxAmount,
+      totalGross: totalCalc.grossAmount,
       itemsCount: previewItems.length,
       previewItems,
     };
@@ -265,6 +295,7 @@ export function classifyAndParseDocument(file: {
     ];
 
     const gross = previewItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
+    const totalCalc = calculateNetAmount(gross, 'gross', 19);
 
     return {
       id: docId,
@@ -285,9 +316,11 @@ export function classifyAndParseDocument(file: {
       documentNumber: `POS-${Math.floor(100000 + Math.random() * 900000)}`,
       documentDate: new Date().toISOString(),
       currency: 'EUR',
-      subtotal: Math.round(gross * 0.84 * 100) / 100,
-      taxAmount: Math.round(gross * 0.16 * 100) / 100,
-      totalGross: gross,
+      amountBasis: 'gross',
+      vatRate: 19,
+      subtotal: totalCalc.netAmount,
+      taxAmount: totalCalc.taxAmount,
+      totalGross: totalCalc.grossAmount,
       itemsCount: previewItems.length,
       previewItems,
     };
@@ -318,7 +351,10 @@ export function classifyAndParseDocument(file: {
       documentNumber: `LOSS-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
       documentDate: new Date().toISOString(),
       currency: 'EUR',
-      totalGross: 24.4,
+      amountBasis: 'net',
+      vatRate: 7,
+      subtotal: 24.4,
+      totalGross: 26.11,
       itemsCount: previewItems.length,
       previewItems,
     };
@@ -333,10 +369,10 @@ export function classifyAndParseDocument(file: {
     { id: 'inv-li-5', name: 'Mineralwasser Gourmet 24x0.25L', sku: 'DRK-WTR-02', category: 'Getränke & Alkoholfrei', quantity: 8, unit: 'crate', unitPrice: 12.8, totalPrice: 102.4, vatRate: 19 },
   ];
 
-  const subtotal = previewItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
-  const taxAmount = Math.round(subtotal * 0.11 * 100) / 100;
+  const detectedBasis = detectAmountBasis({ rawText: fileName, defaultVatRatePct: 11 });
+  const rawSum = previewItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
+  const totalCalc = calculateNetAmount(rawSum, detectedBasis.basis, detectedBasis.vatRatePct);
   const skipDebtDeduction = 15.0; // Leergut-/Kistenpfand-Verrechnung
-  const totalGross = Math.round((subtotal + taxAmount - skipDebtDeduction) * 100) / 100;
 
   return {
     id: docId,
@@ -351,19 +387,86 @@ export function classifyAndParseDocument(file: {
     targetRoute: '/invoices',
     targetBadgeLabel: isDe ? 'Rechnungen & Wareneingang' : 'Invoices & Ledger',
     targetDescription: isDe
-      ? 'Wird automatisch in Rechnungen verbucht, gleicht Leergut/Skip-Deductions ab und aktualisiert Lagerbestände.'
-      : 'Automatically posted to invoices with skip deduction and stock update.',
+      ? 'Wird automatisch in Rechnungen verbucht (Netto-Bestandswert), gleicht Leergut ab und aktualisiert Lagerbestände.'
+      : 'Automatically posted to invoices (Net inventory value) with skip deduction and stock update.',
     partnerName: 'Metro Cash & Carry Deutschland GmbH',
     documentNumber: `RE-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`,
     documentDate: new Date().toISOString(),
     currency: 'EUR',
-    subtotal,
-    taxAmount,
+    amountBasis: detectedBasis.basis,
+    vatRate: detectedBasis.vatRatePct,
+    subtotal: totalCalc.netAmount,
+    taxAmount: totalCalc.taxAmount,
     skipDebtDeduction,
-    totalGross,
+    totalGross: Math.round((totalCalc.grossAmount - skipDebtDeduction) * 100) / 100,
     itemsCount: previewItems.length,
     previewItems,
   };
+}
+
+/**
+ * Helper to count recognized delivery items into inventory using NET quantities and NET unit costs.
+ */
+async function countItemsIntoInventoryNet(
+  recognition: DocumentRecognitionResult,
+  reasonLabel: string,
+): Promise<number> {
+  const existing = await inventoryService.getItems().catch(() => []);
+  let counted = 0;
+
+  for (const pi of recognition.previewItems) {
+    const qtyCalc = calculateNetQuantity(pi.quantity || 0, pi.weightBasis || 'net', pi.tareWeight || 0);
+    const netQty = qtyCalc.netQuantity;
+    if (netQty <= 0) continue;
+
+    const priceCalc = calculateNetAmount(
+      pi.unitPrice || 0,
+      pi.amountBasis || recognition.amountBasis || 'net',
+      pi.vatRate ?? recognition.vatRate ?? 7,
+    );
+    const netUnitPrice = priceCalc.netAmount;
+
+    const match = existing.find(
+      (inv) =>
+        (pi.sku && inv.sku.toLowerCase() === pi.sku.toLowerCase()) ||
+        inv.name.toLowerCase().trim() === pi.name.toLowerCase().trim(),
+    );
+
+    if (match) {
+      try {
+        await inventoryService.adjustStock(
+          match.id,
+          netQty,
+          reasonLabel,
+          `Auto-counted from ${recognition.documentNumber || recognition.fileName} (NET)`,
+        );
+        counted++;
+      } catch {
+        // Non-blocking
+      }
+    } else {
+      try {
+        await inventoryService.createItem({
+          name: pi.name,
+          sku: pi.sku || `SKU-${Date.now().toString().slice(-4)}`,
+          category: pi.category || 'General',
+          unit: pi.unit || 'kg',
+          physicalStock: netQty,
+          theoreticalStock: netQty,
+          targetStock: Math.max(10, Math.round(netQty * 1.5)),
+          safetyStock: Math.max(2, Math.round(netQty * 0.2)),
+          costPerUnit: netUnitPrice,
+          costBasis: 'net',
+          status: netQty > 5 ? 'healthy' : 'low',
+        });
+        counted++;
+      } catch {
+        // Non-blocking
+      }
+    }
+  }
+
+  return counted;
 }
 
 /**
@@ -378,9 +481,8 @@ export async function applyDocumentAutoAssignment(
   const isDe = currentLang === 'de';
 
   try {
-    // 1. Assigning to Master Inventory (/inventory/overview)
+    // 1. Assigning to Master Inventory (/inventory/overview) — ALWAYS normalize to NET
     if (target.includes('/inventory')) {
-      // Create missing upper groups if detected
       let createdGroups = 0;
       if (recognition.detectedUpperGroups && recognition.detectedUpperGroups.length > 0) {
         for (const grpName of recognition.detectedUpperGroups) {
@@ -394,28 +496,37 @@ export async function applyDocumentAutoAssignment(
         }
       }
 
-      // Convert line items to InventoryItem format and bulk import
-      const itemsToImport: Array<Partial<InventoryItem>> = recognition.previewItems.map((pi) => ({
-        id: `imp-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`,
-        name: pi.name,
-        sku: pi.sku || `SKU-${Date.now().toString().slice(-4)}`,
-        category: pi.category || (pi.name.toLowerCase().includes('bier') || pi.name.toLowerCase().includes('wasser') || pi.name.toLowerCase().includes('espresso') ? 'Getränke & Alkoholfrei' : 'General'),
-        unit: pi.unit || 'pcs',
-        physicalStock: pi.quantity || 10,
-        theoreticalStock: pi.quantity || 10,
-        targetStock: Math.max(10, Math.round((pi.quantity || 10) * 1.5)),
-        safetyStock: Math.max(2, Math.round((pi.quantity || 10) * 0.2)),
-        costPerUnit: pi.unitPrice || 0,
-        status: (pi.quantity || 0) > 5 ? 'healthy' : 'low',
-        batches: [
-          {
-            id: `B-${Date.now().toString().slice(-4)}`,
-            quantity: pi.quantity || 10,
-            expiryDate: new Date(Date.now() + 30 * 86400000).toISOString(),
-            daysRemaining: 30,
-          },
-        ],
-      }));
+      const itemsToImport: Array<Partial<InventoryItem>> = recognition.previewItems.map((pi) => {
+        const netQty = calculateNetQuantity(pi.quantity || 10, pi.weightBasis || 'net', pi.tareWeight || 0).netQuantity;
+        const netPrice = calculateNetAmount(
+          pi.unitPrice || 0,
+          pi.amountBasis || recognition.amountBasis || 'net',
+          pi.vatRate ?? recognition.vatRate ?? 7,
+        ).netAmount;
+
+        return {
+          id: `imp-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`,
+          name: pi.name,
+          sku: pi.sku || `SKU-${Date.now().toString().slice(-4)}`,
+          category: pi.category || (pi.name.toLowerCase().includes('bier') || pi.name.toLowerCase().includes('wasser') || pi.name.toLowerCase().includes('espresso') ? 'Getränke & Alkoholfrei' : 'General'),
+          unit: pi.unit || 'pcs',
+          physicalStock: netQty,
+          theoreticalStock: netQty,
+          targetStock: Math.max(10, Math.round(netQty * 1.5)),
+          safetyStock: Math.max(2, Math.round(netQty * 0.2)),
+          costPerUnit: netPrice,
+          costBasis: 'net',
+          status: netQty > 5 ? 'healthy' : 'low',
+          batches: [
+            {
+              id: `B-${Date.now().toString().slice(-4)}`,
+              quantity: netQty,
+              expiryDate: new Date(Date.now() + 30 * 86400000).toISOString(),
+              daysRemaining: 30,
+            },
+          ],
+        };
+      });
 
       const importedCount = await inventoryService.bulkImportItems(itemsToImport);
 
@@ -425,14 +536,32 @@ export async function applyDocumentAutoAssignment(
         targetRoute: '/inventory/overview',
         importedItemsCount: importedCount,
         createdUpperGroupsCount: createdGroups,
+        inventoryAutoCounted: true,
         message: isDe
-          ? `${importedCount} Artikel erfolgreich ins Inventar übernommen${createdGroups > 0 ? ` (${createdGroups} neue Warengruppen angelegt)` : ''}!`
-          : `Successfully imported ${importedCount} items into inventory${createdGroups > 0 ? ` (${createdGroups} upper groups created)` : ''}!`,
+          ? `${importedCount} Artikel (Netto) erfolgreich ins Inventar übernommen${createdGroups > 0 ? ` (${createdGroups} neue Warengruppen angelegt)` : ''}!`
+          : `Successfully imported ${importedCount} items (Net) into inventory${createdGroups > 0 ? ` (${createdGroups} upper groups created)` : ''}!`,
       };
     }
 
     // 2. Assigning to Invoices (/invoices)
     if (target.includes('/invoices')) {
+      const normalizedLineItems = recognition.previewItems.map((pi) => {
+        const netPrice = calculateNetAmount(
+          pi.unitPrice || 0,
+          pi.amountBasis || recognition.amountBasis || 'net',
+          pi.vatRate ?? recognition.vatRate ?? 7,
+        ).netAmount;
+        return {
+          id: pi.id,
+          description: pi.name,
+          sku: pi.sku,
+          quantity: pi.quantity,
+          unit: pi.unit,
+          unitPrice: netPrice,
+          totalPrice: Math.round(netPrice * pi.quantity * 100) / 100,
+        };
+      });
+
       const createdInvoice = await invoiceService.createInvoice({
         invoiceNumber: recognition.documentNumber || `INV-${Date.now().toString().slice(-5)}`,
         type: 'supplier_delivery',
@@ -448,16 +577,8 @@ export async function applyDocumentAutoAssignment(
         currency: recognition.currency || 'EUR',
         itemCount: recognition.itemsCount,
         paymentStatus: 'unpaid',
-        items: recognition.previewItems.map((pi) => ({
-          id: pi.id,
-          description: pi.name,
-          sku: pi.sku,
-          quantity: pi.quantity,
-          unit: pi.unit,
-          unitPrice: pi.unitPrice || 0,
-          totalPrice: pi.totalPrice || 0,
-        })),
-        notes: `Automatisch aus ${recognition.fileName} erkannt und zugewiesen.`,
+        items: normalizedLineItems,
+        notes: `Automatisch aus ${recognition.fileName} erkannt (Netto-Bewertung) und zugewiesen.`,
       });
 
       return {
@@ -466,20 +587,54 @@ export async function applyDocumentAutoAssignment(
         targetRoute: '/invoices',
         invoiceId: createdInvoice.id,
         message: isDe
-          ? `Rechnung ${createdInvoice.invoiceNumber} (${createdInvoice.supplierName}) erfolgreich zugewiesen!`
-          : `Invoice ${createdInvoice.invoiceNumber} (${createdInvoice.supplierName}) successfully assigned!`,
+          ? `Rechnung ${createdInvoice.invoiceNumber} (${createdInvoice.supplierName}) erfolgreich zugewiesen (Netto)!`
+          : `Invoice ${createdInvoice.invoiceNumber} (${createdInvoice.supplierName}) successfully assigned (Net)!`,
       };
     }
 
-    // 3. Assigning to Orders / Goods Receipt (/orders)
-    if (target.includes('/orders')) {
+    // 3. Assigning to Orders / Goods Receipt (/orders) — AUTO-COUNT into Inventory + Create Delivery Note!
+    if (target.includes('/orders') || recognition.category === 'delivery_note') {
+      const countedItems = await countItemsIntoInventoryNet(
+        recognition,
+        'Delivery Note Auto-Count (NET)',
+      );
+
+      const createdNote = await deliveryNoteService.createDeliveryNote({
+        deliveryNoteNumber: recognition.documentNumber || `LS-${Date.now().toString().slice(-5)}`,
+        supplierName: recognition.partnerName || 'Supplier Delivery',
+        deliveryDate: recognition.documentDate?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+        status: 'received',
+        temperatureCheck: recognition.receivingTemp || '+3.4°C (Compliant)',
+        totalValue: recognition.subtotal || 0,
+        notes: `Automatically imported from ${recognition.fileName} and counted into inventory (NET).`,
+        items: recognition.previewItems.map((pi, idx) => ({
+          id: `dni-${Date.now()}-${idx}`,
+          itemName: pi.name,
+          orderedQuantity: pi.quantity,
+          receivedQuantity: pi.quantity,
+          unit: pi.unit || 'kg',
+          bbd: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+          batchNumber: `B-${Date.now().toString().slice(-4)}`,
+          pricePerUnit: calculateNetAmount(
+            pi.unitPrice || 0,
+            pi.amountBasis || recognition.amountBasis || 'net',
+            pi.vatRate ?? recognition.vatRate ?? 7,
+          ).netAmount,
+          discrepancyQuantity: 0,
+          condition: 'good',
+        })),
+      });
+
       return {
         success: true,
         category: recognition.category,
-        targetRoute: '/orders',
+        targetRoute: '/delivery-notes',
+        deliveryNoteId: createdNote.id,
+        importedItemsCount: countedItems,
+        inventoryAutoCounted: true,
         message: isDe
-          ? `Lieferschein ${recognition.documentNumber} dem Wareneingang zugewiesen! Temperaturprüfung erfasst (${recognition.receivingTemp || '+3.4°C'}).`
-          : `Delivery note ${recognition.documentNumber} assigned to Goods Receipt. Temperature logged (${recognition.receivingTemp || '+3.4°C'}).`,
+          ? `Lieferschein ${createdNote.deliveryNoteNumber} erfasst & ${countedItems} Artikel automatisch (Netto) ins Inventar gezählt!`
+          : `Delivery note ${createdNote.deliveryNoteNumber} logged & ${countedItems} items automatically counted into inventory (Net)!`,
       };
     }
 

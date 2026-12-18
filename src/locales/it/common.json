@@ -66,7 +66,9 @@
     "item": "Item",
     "you": "YOU",
     "order": "Order",
-    "orders": "Orders"
+    "orders": "Orders",
+    "next": "Avanti",
+    "paused": "In pausa"
   },
   "navigation": {
     "home": "Home",
@@ -768,7 +770,15 @@
     },
     "cameraAccessNeeded": "Camera Access Needed",
     "cameraAccessDesc": "StockPulse uses the camera to scan POS daily register receipts and supplier goods receipts.",
-    "enableCamera": "Enable Camera"
+    "enableCamera": "Enable Camera",
+    "deliveryAutoCountedTitle": "Conteggiato automaticamente in inventario",
+    "autoCountedBadge": "Auto-conteggiato",
+    "countedItemsLabel": "Articoli conteggiati (Netto)",
+    "totalInboundUnitsLabel": "Unità nette aggiunte",
+    "revertAutoCountTitle": "Annullare il conteggio inventario?",
+    "revertAutoCountDesc": "Le quantità aggiunte automaticamente da questa bolla saranno annullate.",
+    "revertAction": "Annulla conteggio",
+    "revertSuccess": "Le modifiche allo stock sono state annullate."
   },
   "recipes": {
     "title": "Ricette & Distinta Base",
@@ -950,7 +960,12 @@
     "pushToPoqSuccess": "Carenze aggiunte alle raccomandazioni d'ordine!",
     "searchPlaceholder": "Cerca eventi per titolo o contatto...",
     "emptyState": "Nessun evento programmato",
-    "emptyStateDesc": "Pianifica eventi per calcolare automaticamente il fabbisogno ingredienti."
+    "emptyStateDesc": "Pianifica eventi per calcolare automaticamente il fabbisogno ingredienti.",
+    "modalTitle": "Pianifica evento catering",
+    "modalSubtitle": "Crea un banchetto o evento per calcolare il fabbisogno BOM",
+    "eventNameLabel": "Nome evento",
+    "eventNamePlaceholder": "es. Gala aziendale",
+    "scheduleAndCalculate": "Pianifica e calcola BOM"
   },
   "recipeTools": {
     "title": "Strumenti Ricette & Menu",
@@ -1229,5 +1244,58 @@
     "loggedLosses": "Logged Losses",
     "cancelledOrders": "Cancelled Orders",
     "preppedWaste": "Prepped Food Wasted"
+  },
+  "netGross": {
+    "inventoryAlwaysNet": "Valore inventario: Sempre Netto (IVA escl.)",
+    "grossDetected": "Lordo → Netto",
+    "netDetected": "Netto",
+    "grossConvertHint": "Prezzi rilevati come Lordo (IVA {{vat}}% incl.). Convertiti automaticamente in Netto.",
+    "netConfirmHint": "Prezzi già in Netto (IVA escl.), registrati direttamente in inventario.",
+    "netLabel": "Netto",
+    "grossLabel": "Lordo",
+    "netShort": "Netto",
+    "grossShort": "Lordo",
+    "grossTareLabel": "Lordo (Tara)",
+    "priceInputBasis": "Inserimento prezzo",
+    "weightInputBasis": "Qtà / Peso",
+    "tareWeightLabel": "Contenitore / Tara",
+    "computedNetCost": "Costo netto salvato: {{net}} (escl. IVA {{vat}}%)",
+    "recordedNetQty": "Registrato Netto: {{qty}} {{unit}}",
+    "convertedGrossToNet": "Lordo → Netto (IVA {{vat}}% dedotta)",
+    "bookedAsNet": "Registrato come Netto (IVA escl.)",
+    "inventoryValuationBasis": "Base valore inventario",
+    "alwaysNetBadge": "Sempre Netto (IVA escl.)"
+  },
+  "inboundEmail": {
+    "title": "Email diretta fornitori",
+    "subtitle": "Ricevi fatture e bolle di consegna direttamente nell’app",
+    "bannerTitle": "Casella email diretta fornitori",
+    "bannerSub": "I fornitori inviano fatture e bolle direttamente al tuo indirizzo (es. invoice@test2.com)",
+    "deliveryBannerTitle": "Bolle via email → Inventario automatico",
+    "deliveryBannerSub": "Configura la tua email diretta (es. invoice@test2.com) per conteggiare le consegne (Netto)",
+    "addressCardTitle": "Indirizzo casella fornitori",
+    "addressCardSub": "I fornitori inviano qui PDF di fatture e bolle per l’importazione automatica.",
+    "shareBtn": "Condividi",
+    "shareTitle": "Email fatture StockPulse",
+    "shareMessage": "Invia tutte le fatture e bolle di consegna direttamente a: {{email}}",
+    "invalidEmailTitle": "Email non valida",
+    "invalidEmailDesc": "Inserisci un indirizzo valido (es. invoice@test2.com).",
+    "emailUpdatedMsg": "I fornitori possono ora inviare documenti direttamente a {{email}}.",
+    "autoCountRuleTitle": "Conteggia bolle automaticamente in inventario",
+    "autoCountRuleSub": "Gli articoli consegnati via email vengono aggiunti automaticamente allo stock.",
+    "netOnlyRuleTitle": "Calcola sempre importi netti",
+    "netOnlyRuleSub": "Rileva automaticamente Netto vs Lordo e scorpora l’IVA prima di aggiornare lo stock.",
+    "webhookEndpointLabel": "Webhook inoltro email",
+    "testReceiveTitle": "Testa ricezione diretta",
+    "testReceiveSub": "Simula un documento Lordo inviato a {{email}} per verificare conversione Netto e conteggio.",
+    "testDeliveryNoteBtn": "Testa bolla consegna",
+    "testInvoiceBtn": "Testa fattura",
+    "testDeliverySuccessTitle": "Bolla ricevuta e conteggiata",
+    "testDeliverySuccessDesc": "Ricevuta su {{email}}. {{count}} articoli conteggiati in inventario al Netto ({{net}}).",
+    "testInvoiceSuccessTitle": "Fattura fornitore ricevuta",
+    "testInvoiceSuccessDesc": "Ricevuta su {{email}}. Convertita Lordo → Netto ({{net}}) e aggiunta alle Fatture.",
+    "emptyTitle": "Nessuna email fornitore ricevuta",
+    "emptySub": "Condividi {{email}} con i fornitori. Fatture e bolle appariranno qui automaticamente.",
+    "countedInInventory": "{{count}} conteggiati in stock"
   }
 }

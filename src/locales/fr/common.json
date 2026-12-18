@@ -66,7 +66,9 @@
     "item": "Item",
     "you": "YOU",
     "order": "Order",
-    "orders": "Orders"
+    "orders": "Orders",
+    "next": "Suivant",
+    "paused": "En pause"
   },
   "navigation": {
     "home": "Accueil",
@@ -768,7 +770,15 @@
     },
     "cameraAccessNeeded": "Camera Access Needed",
     "cameraAccessDesc": "StockPulse uses the camera to scan POS daily register receipts and supplier goods receipts.",
-    "enableCamera": "Enable Camera"
+    "enableCamera": "Enable Camera",
+    "deliveryAutoCountedTitle": "Compté automatiquement en stock",
+    "autoCountedBadge": "Auto-compté",
+    "countedItemsLabel": "Articles comptés (Net)",
+    "totalInboundUnitsLabel": "Unités nettes ajoutées",
+    "revertAutoCountTitle": "Annuler le comptage stock ?",
+    "revertAutoCountDesc": "Les quantités ajoutées automatiquement depuis ce bon de livraison seront annulées.",
+    "revertAction": "Annuler le comptage",
+    "revertSuccess": "Les mouvements de stock ont été annulés."
   },
   "recipes": {
     "title": "Recettes & Fiches techniques",
@@ -950,7 +960,12 @@
     "pushToPoqSuccess": "Manques ajoutés aux recommandations de commande !",
     "searchPlaceholder": "Rechercher des événements par titre ou lieu...",
     "emptyState": "Aucun événement prévu",
-    "emptyStateDesc": "Planifiez des banquets pour calculer automatiquement les besoins en ingrédients."
+    "emptyStateDesc": "Planifiez des banquets pour calculer automatiquement les besoins en ingrédients.",
+    "modalTitle": "Planifier un événement traiteur",
+    "modalSubtitle": "Créez un banquet ou événement pour calculer les besoins BOM",
+    "eventNameLabel": "Nom de l’événement",
+    "eventNamePlaceholder": "ex. Gala annuel",
+    "scheduleAndCalculate": "Planifier et calculer"
   },
   "recipeTools": {
     "title": "Outils Recettes & Menus",
@@ -1229,5 +1244,58 @@
     "loggedLosses": "Logged Losses",
     "cancelledOrders": "Cancelled Orders",
     "preppedWaste": "Prepped Food Wasted"
+  },
+  "netGross": {
+    "inventoryAlwaysNet": "Valeur de stock : Toujours Net (HT)",
+    "grossDetected": "TTC → HT",
+    "netDetected": "Net (HT)",
+    "grossConvertHint": "Prix détectés en Brut/TTC (TVA {{vat}}%). Convertis automatiquement en Net (HT).",
+    "netConfirmHint": "Prix déjà en Net (HT), enregistrés directement en stock.",
+    "netLabel": "Net (HT)",
+    "grossLabel": "Brut (TTC)",
+    "netShort": "Net",
+    "grossShort": "Brut",
+    "grossTareLabel": "Brut (Tare)",
+    "priceInputBasis": "Saisie prix",
+    "weightInputBasis": "Qté / Poids",
+    "tareWeightLabel": "Contenant / Tare",
+    "computedNetCost": "Coût net enregistré : {{net}} (hors TVA {{vat}}%)",
+    "recordedNetQty": "Enregistré Net : {{qty}} {{unit}}",
+    "convertedGrossToNet": "Brut → Net (TVA {{vat}}% déduite)",
+    "bookedAsNet": "Enregistré en Net (HT)",
+    "inventoryValuationBasis": "Base de valorisation",
+    "alwaysNetBadge": "Toujours Net (HT)"
+  },
+  "inboundEmail": {
+    "title": "E-mail direct fournisseurs",
+    "subtitle": "Recevez factures et bons de livraison directement dans l’app",
+    "bannerTitle": "Boîte e-mail directe fournisseurs",
+    "bannerSub": "Les fournisseurs envoient factures et bons directement à votre adresse (ex. invoice@test2.com)",
+    "deliveryBannerTitle": "Bons par e-mail → Stock automatique",
+    "deliveryBannerSub": "Configurez votre adresse (ex. invoice@test2.com) pour compter automatiquement les livraisons (Net)",
+    "addressCardTitle": "Adresse de réception",
+    "addressCardSub": "Les fournisseurs envoient leurs PDF ici pour un import automatique.",
+    "shareBtn": "Partager",
+    "shareTitle": "Adresse factures StockPulse",
+    "shareMessage": "Veuillez envoyer vos factures et bons de livraison directement à : {{email}}",
+    "invalidEmailTitle": "Adresse e-mail invalide",
+    "invalidEmailDesc": "Veuillez saisir une adresse valide (ex. invoice@test2.com).",
+    "emailUpdatedMsg": "Les fournisseurs peuvent désormais envoyer leurs documents à {{email}}.",
+    "autoCountRuleTitle": "Compter automatiquement les livraisons en stock",
+    "autoCountRuleSub": "Les articles livrés reçus par e-mail sont ajoutés automatiquement au stock.",
+    "netOnlyRuleTitle": "Toujours calculer en montant Net",
+    "netOnlyRuleSub": "Détecte Net vs Brut et déduit la TVA avant de mettre à jour le stock.",
+    "webhookEndpointLabel": "Webhook de transfert e-mail",
+    "testReceiveTitle": "Tester la réception directe",
+    "testReceiveSub": "Simulez un document TTC envoyé à {{email}} pour vérifier la conversion Net et le comptage.",
+    "testDeliveryNoteBtn": "Tester bon livraison",
+    "testInvoiceBtn": "Tester facture",
+    "testDeliverySuccessTitle": "Bon de livraison reçu & compté",
+    "testDeliverySuccessDesc": "Reçu sur {{email}}. {{count}} articles comptés en stock en Net ({{net}}).",
+    "testInvoiceSuccessTitle": "Facture fournisseur reçue",
+    "testInvoiceSuccessDesc": "Reçue sur {{email}}. Convertie Brut → Net ({{net}}) et ajoutée aux Factures.",
+    "emptyTitle": "Aucun e-mail fournisseur reçu",
+    "emptySub": "Partagez {{email}} avec vos fournisseurs. Factures et bons apparaîtront ici automatiquement.",
+    "countedInInventory": "{{count}} comptés en stock"
   }
 }

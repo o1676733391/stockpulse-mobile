@@ -7,11 +7,15 @@ import { useI18n } from '@/i18n/I18nContext';
 import { eventService } from '@/services/eventService';
 import { CateringEvent, EventStatus } from '@/types/events';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  InputAccessoryView,
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -21,6 +25,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+const GUESTS_KEYBOARD_ACCESSORY_ID = 'event-guests-keyboard-accessory';
 
 export default function EventsListScreen() {
   const router = useRouter();
@@ -39,6 +45,23 @@ export default function EventsListScreen() {
   const [newDate, setNewDate] = useState('20 Mar 2026');
   const [newGuests, setNewGuests] = useState('50');
   const [newLocation, setNewLocation] = useState('Main Dining Room');
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+
+  const titleInputRef = useRef<TextInput>(null);
+  const dateInputRef = useRef<TextInput>(null);
+  const guestsInputRef = useRef<TextInput>(null);
+  const locationInputRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const fetchEvents = useCallback(async () => {
     try {
@@ -367,79 +390,201 @@ export default function EventsListScreen() {
         visible={showCreateModal}
         transparent
         animationType="slide"
-        onRequestClose={() => setShowCreateModal(false)}
+        onRequestClose={() => {
+          Keyboard.dismiss();
+          setShowCreateModal(false);
+        }}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setShowCreateModal(false)}>
-          <Pressable style={styles.modalSheet} onPress={(e) => e.stopPropagation()}>
-            <Text style={styles.modalTitle}>Plan Catering Event</Text>
-            <Text style={styles.modalSubtitle}>
-              Create a banquet or event to explode BOM ingredient requirements
-            </Text>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}
+        >
+          <Pressable
+            style={styles.modalBackdropDismiss}
+            onPress={() => {
+              if (isKeyboardVisible) {
+                Keyboard.dismiss();
+              } else {
+                setShowCreateModal(false);
+              }
+            }}
+          />
+          <View
+            style={[
+              styles.modalSheet,
+              { paddingBottom: Math.max(insets.bottom, Spacing.md) + Spacing.md },
+            ]}
+          >
+            <View style={styles.modalGrabber} />
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Event Name</Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="e.g. Annual Tech Gala Banquet"
-                placeholderTextColor={Colors.neutral.textTertiary}
-                value={newTitle}
-                onChangeText={setNewTitle}
-              />
+            <View style={styles.modalHeaderRow}>
+              <View style={{ flex: 1, paddingRight: Spacing.sm }}>
+                <Text style={styles.modalTitle}>
+                  {t('events.modalTitle', { defaultValue: 'Plan Catering Event' })}
+                </Text>
+                <Text style={styles.modalSubtitle}>
+                  {t('events.modalSubtitle', {
+                    defaultValue: 'Create a banquet or event to explode BOM ingredient requirements',
+                  })}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setShowCreateModal(false);
+                }}
+                hitSlop={10}
+                style={styles.modalCloseBtn}
+                accessibilityLabel={t('common.close', { defaultValue: 'Close' })}
+              >
+                <VectorIcon name="X" size={18} color={Colors.neutral.textSecondary} />
+              </Pressable>
             </View>
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Event Date</Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="e.g. 20 Mar 2026"
-                placeholderTextColor={Colors.neutral.textTertiary}
-                value={newDate}
-                onChangeText={setNewDate}
-              />
-            </View>
-
-            <View style={styles.rowInputs}>
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>Guests</Text>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              bounces={false}
+            >
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>
+                  {t('events.eventNameLabel', { defaultValue: 'Event Name' })}
+                </Text>
                 <TextInput
+                  ref={titleInputRef}
                   style={styles.textInput}
-                  placeholder="50"
-                  keyboardType="numeric"
+                  placeholder={t('events.eventNamePlaceholder', {
+                    defaultValue: 'e.g. Annual Tech Gala Banquet',
+                  })}
                   placeholderTextColor={Colors.neutral.textTertiary}
-                  value={newGuests}
-                  onChangeText={setNewGuests}
+                  value={newTitle}
+                  onChangeText={setNewTitle}
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => dateInputRef.current?.focus()}
                 />
               </View>
 
-              <View style={[styles.inputGroup, { flex: 1.5 }]}>
-                <Text style={styles.inputLabel}>Room / Location</Text>
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>
+                  {t('events.eventDate', { defaultValue: 'Event Date' })}
+                </Text>
                 <TextInput
+                  ref={dateInputRef}
                   style={styles.textInput}
-                  placeholder="Main Hall"
+                  placeholder="e.g. 20 Mar 2026"
                   placeholderTextColor={Colors.neutral.textTertiary}
-                  value={newLocation}
-                  onChangeText={setNewLocation}
+                  value={newDate}
+                  onChangeText={setNewDate}
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => guestsInputRef.current?.focus()}
                 />
               </View>
-            </View>
 
-            <View style={styles.modalBtnRow}>
+              <View style={styles.rowInputs}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>
+                    {t('events.guestCount', { defaultValue: 'Guests' })}
+                  </Text>
+                  <TextInput
+                    ref={guestsInputRef}
+                    style={styles.textInput}
+                    placeholder="50"
+                    keyboardType="number-pad"
+                    returnKeyType="done"
+                    inputAccessoryViewID={
+                      Platform.OS === 'ios' ? GUESTS_KEYBOARD_ACCESSORY_ID : undefined
+                    }
+                    placeholderTextColor={Colors.neutral.textTertiary}
+                    value={newGuests}
+                    onChangeText={(val) => setNewGuests(val.replace(/[^0-9]/g, ''))}
+                    onSubmitEditing={() => locationInputRef.current?.focus()}
+                  />
+                </View>
+
+                <View style={[styles.inputGroup, { flex: 1.5 }]}>
+                  <Text style={styles.inputLabel}>
+                    {t('events.location', { defaultValue: 'Room / Location' })}
+                  </Text>
+                  <TextInput
+                    ref={locationInputRef}
+                    style={styles.textInput}
+                    placeholder="Main Hall"
+                    placeholderTextColor={Colors.neutral.textTertiary}
+                    value={newLocation}
+                    onChangeText={setNewLocation}
+                    returnKeyType="done"
+                    onSubmitEditing={() => Keyboard.dismiss()}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.modalBtnRow}>
+                <Pressable
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setShowCreateModal(false);
+                  }}
+                  style={styles.modalCancelBtn}
+                >
+                  <Text style={styles.modalCancelText}>
+                    {t('common.cancel', { defaultValue: 'Cancel' })}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    handleCreateQuickEvent();
+                  }}
+                  style={styles.modalSaveBtn}
+                >
+                  <Text style={styles.modalSaveText}>
+                    {t('events.scheduleAndCalculate', {
+                      defaultValue: 'Schedule & Explode BOM',
+                    })}
+                  </Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+
+        {Platform.OS === 'ios' && (
+          <InputAccessoryView nativeID={GUESTS_KEYBOARD_ACCESSORY_ID}>
+            <View style={styles.keyboardAccessoryBar}>
               <Pressable
-                onPress={() => setShowCreateModal(false)}
-                style={styles.modalCancelBtn}
+                onPress={() => titleInputRef.current?.focus()}
+                style={styles.keyboardAccessorySecondaryBtn}
               >
-                <Text style={styles.modalCancelText}>Cancel</Text>
+                <VectorIcon name="ArrowLeft" size={14} color={Colors.neutral.textPrimary} />
+                <Text style={styles.keyboardAccessorySecondaryText}>
+                  {t('events.eventNameLabel', { defaultValue: 'Event Name' })}
+                </Text>
               </Pressable>
 
-              <Pressable
-                onPress={handleCreateQuickEvent}
-                style={styles.modalSaveBtn}
-              >
-                <Text style={styles.modalSaveText}>Schedule & Explode BOM</Text>
-              </Pressable>
+              <View style={styles.keyboardAccessoryRight}>
+                <Pressable
+                  onPress={() => locationInputRef.current?.focus()}
+                  style={styles.keyboardAccessoryNextBtn}
+                >
+                  <Text style={styles.keyboardAccessoryNextText}>
+                    {t('common.next', { defaultValue: 'Next' })}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => Keyboard.dismiss()}
+                  style={styles.keyboardAccessoryDoneBtn}
+                >
+                  <Text style={styles.keyboardAccessoryDoneText}>
+                    {t('common.done', { defaultValue: 'Done' })}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
-          </Pressable>
-        </Pressable>
+          </InputAccessoryView>
+        )}
       </Modal>
     </View>
   );
@@ -718,12 +863,39 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.6)',
     justifyContent: 'flex-end',
   },
+  modalBackdropDismiss: {
+    flex: 1,
+  },
   modalSheet: {
     backgroundColor: '#ffffff',
     borderTopLeftRadius: Radius.xl,
     borderTopRightRadius: Radius.xl,
-    padding: Spacing.lg,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm,
+    maxHeight: '88%',
     ...Shadows.lg,
+  },
+  modalGrabber: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.neutral.border,
+    alignSelf: 'center',
+    marginBottom: Spacing.sm,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.xs,
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: Colors.neutral.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalTitle: {
     ...Typography.titleLarge,
@@ -786,5 +958,58 @@ const styles = StyleSheet.create({
     ...Typography.labelMedium,
     color: '#ffffff',
     fontWeight: '700',
+  },
+  keyboardAccessoryBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#f8fafc',
+    borderTopWidth: 1,
+    borderTopColor: Colors.neutral.border,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs + 2,
+  },
+  keyboardAccessorySecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 6,
+    borderRadius: Radius.md,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+  },
+  keyboardAccessorySecondaryText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.neutral.textPrimary,
+  },
+  keyboardAccessoryRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+  },
+  keyboardAccessoryNextBtn: {
+    paddingHorizontal: Spacing.sm + 2,
+    paddingVertical: 6,
+    borderRadius: Radius.md,
+    backgroundColor: '#e2e8f0',
+  },
+  keyboardAccessoryNextText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.neutral.textPrimary,
+  },
+  keyboardAccessoryDoneBtn: {
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 6,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.brand.primary,
+  },
+  keyboardAccessoryDoneText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#ffffff',
   },
 });

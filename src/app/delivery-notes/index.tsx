@@ -293,6 +293,29 @@ export default function DeliveryNotesListScreen() {
           <VectorIcon name="ChevronRight" size={18} color={Colors.neutral.textTertiary} />
         </Pressable>
 
+        {/* Direct Supplier Email Banner */}
+        <Pressable
+          onPress={() => router.push('/invoices/email-inbox' as any)}
+          style={[styles.intakeBanner, { borderColor: '#bfdbfe', backgroundColor: '#eff6ff' }]}
+        >
+          <View style={[styles.intakeIconBox, { backgroundColor: '#dbeafe' }]}>
+            <VectorIcon name="Mail" size={20} color={Colors.info.main} />
+          </View>
+          <View style={styles.intakeInfo}>
+            <Text style={styles.intakeTitle}>
+              {t('inboundEmail.deliveryBannerTitle', {
+                defaultValue: 'Direct Email Delivery Notes → Auto-Inventory',
+              })}
+            </Text>
+            <Text style={styles.intakeSubtitle}>
+              {t('inboundEmail.deliveryBannerSub', {
+                defaultValue: 'Configure your direct email (e.g. invoice@test2.com) to auto-count deliveries into inventory (Net)',
+              })}
+            </Text>
+          </View>
+          <VectorIcon name="ChevronRight" size={18} color={Colors.info.main} />
+        </Pressable>
+
         {loading && !refreshing && (
           <View style={styles.loadingBox}>
             <ActivityIndicator size="large" color={Colors.brand.primary} />

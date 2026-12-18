@@ -39,6 +39,9 @@ export interface InventoryItem {
   storageArea?: string;
   shelfLifeDays?: number;
   barcode?: string;
+  costBasis?: 'net';
+  defaultVatRate?: number;
+  tareWeight?: number;
 }
 
 export interface DashboardTask {

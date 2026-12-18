@@ -100,7 +100,23 @@ export class OcrService {
     dto: TriggerScanRequestDto,
     storeId: string,
     actorId?: string,
-  ): Promise<{ documentId: string; status: string; extractedItemCount?: number }> {
+  ): Promise<{
+    documentId: string;
+    status: string;
+    extractedItemCount?: number;
+    inventoryAutoCounted?: boolean;
+    countedItems?: Array<{
+      itemId: string;
+      itemName: string;
+      delta: number;
+      unit: string;
+      costEur: number;
+      netUnitPrice: number;
+      theoreticalBefore: number;
+      theoreticalAfter: number;
+      createdNewItem?: boolean;
+    }>;
+  }> {
     const documentType = dto.documentType || 'pos_z_report';
     const storagePath = dto.storagePath || `stores/${storeId}/ocr/pos_z_report_${Date.now()}.jpg`;
     this.logger.log(`OcrService.triggerScan on path: ${storagePath} in store: ${storeId}`);
@@ -140,10 +156,52 @@ export class OcrService {
 
     const docDetail = await this.getDocumentById(doc.id, storeId);
 
+    const isDeliveryReceipt = documentType === 'goods_receipt';
+    const shouldAutoCount =
+      isDeliveryReceipt &&
+      dto.autoCountInventory !== false &&
+      docDetail.extractedLines.length > 0 &&
+      typeof this.ocrRepository.applyGoodsReceiptStock === 'function';
+
+    if (shouldAutoCount) {
+      const effectiveBasis = dto.amountBasis || docDetail.metadata?.amountBasis || 'net';
+      const effectiveVat = docDetail.metadata?.vatRate ?? 7;
+
+      const countedItems = await this.ocrRepository.applyGoodsReceiptStock(
+        storeId,
+        doc.id,
+        actorId || 'system-ocr',
+        docDetail.extractedLines.map((l) => ({
+          description: l.description,
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+          matchedItemId: l.matchedRecipeId,
+          amountBasis: effectiveBasis,
+          vatRate: effectiveVat,
+        })),
+      );
+
+      await this.ocrRepository.markDocumentConfirmed(
+        doc.id,
+        storeId,
+        actorId || 'system-ocr',
+        'Auto-counted delivery receipt into inventory (NET)',
+      );
+
+      return {
+        documentId: doc.id,
+        status: 'confirmed',
+        extractedItemCount: docDetail.extractedLines.length,
+        inventoryAutoCounted: true,
+        countedItems,
+      };
+    }
+
     return {
       documentId: doc.id,
       status: 'review_pending',
       extractedItemCount: docDetail.extractedLines.length,
+      inventoryAutoCounted: false,
     };
   }
 
@@ -303,17 +361,37 @@ export class OcrService {
       doc.documentType === 'supplier_invoice';
 
     if (isGoodsReceipt) {
-      // Execute Goods Receipt inbound stock additions
+      const effectiveBasis = dto.amountBasis || doc.metadata?.amountBasis || 'net';
+      const effectiveVat = dto.vatRate ?? doc.metadata?.vatRate ?? 7;
+
+      const sourceLines =
+        Array.isArray(dto.items) && dto.items.length > 0
+          ? dto.items.map((it: any) => ({
+              description: it.item || it.description || 'Item',
+              quantity: Number(it.qty ?? it.quantity ?? 0),
+              unit: it.unit,
+              unitPrice: it.unitPrice !== undefined ? Number(it.unitPrice) : undefined,
+              matchedItemId: it.matchedItemId || it.recipeId,
+              amountBasis: it.amountBasis || effectiveBasis,
+              vatRate: it.vatRate ?? effectiveVat,
+              weightBasis: it.weightBasis || 'net',
+              tareWeight: it.tareWeight ? Number(it.tareWeight) : 0,
+            }))
+          : doc.extractedLines.map((l) => ({
+              description: l.description,
+              quantity: l.quantity,
+              unitPrice: l.unitPrice,
+              matchedItemId: l.matchedRecipeId,
+              amountBasis: effectiveBasis,
+              vatRate: effectiveVat,
+            }));
+
+      // Execute Goods Receipt inbound stock additions (always NET)
       appliedDeductions = await this.ocrRepository.applyGoodsReceiptStock(
         storeId,
         documentId,
         actorId,
-        doc.extractedLines.map((l) => ({
-          description: l.description,
-          quantity: l.quantity,
-          unitPrice: l.unitPrice,
-          matchedItemId: l.matchedRecipeId,
-        })),
+        sourceLines,
       );
     } else if (dto.applyDeductions !== false && doc.bomPreview.length > 0) {
       // Execute Order Invoice BOM Deductions

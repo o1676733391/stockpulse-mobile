@@ -8,8 +8,10 @@ import { TopBar } from '@/components/ui/top-bar';
 import { Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { useI18n } from '@/i18n/I18nContext';
+import { inboundEmailService } from '@/services/inboundEmailService';
 import { settingsService } from '@/services/settingsService';
 import { StoreOption, StoreSettings } from '@/types/settings';
+import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -24,6 +26,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function StoreSettingsScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, role, refreshUser } = useAuth();
   const { t, metadata } = useI18n();
@@ -39,6 +42,7 @@ export default function StoreSettingsScreen() {
 
   const [store, setStore] = useState<StoreSettings | null>(null);
   const [stores, setStores] = useState<StoreOption[]>([]);
+  const [inboundEmailAddress, setInboundEmailAddress] = useState('invoice@test2.com');
 
   const [bbdDays, setBbdDays] = useState(7);
   const [countFreq, setCountFreq] = useState<'Daily' | 'Weekly' | 'Monthly'>('Daily');
@@ -52,10 +56,14 @@ export default function StoreSettingsScreen() {
     try {
       setLoading(true);
       setError(null);
-      const [storeData, storeOptions] = await Promise.all([
+      const [storeData, storeOptions, emailCfg] = await Promise.all([
         settingsService.getStoreSettings(),
         settingsService.getAvailableStores(),
+        inboundEmailService.getConfig().catch(() => null),
       ]);
+      if (emailCfg?.inboundEmail) {
+        setInboundEmailAddress(emailCfg.inboundEmail);
+      }
       setStore(storeData);
       setStores(storeOptions);
       setBbdDays(storeData.bbdAlertDays);
@@ -315,6 +323,35 @@ export default function StoreSettingsScreen() {
                 <VectorIcon name="Plus" size={14} color={Colors.neutral.textPrimary} />
               </Pressable>
             </View>
+          </View>
+        </Card>
+
+        {/* ── Direct Supplier Email & Net Valuation Card ── */}
+        <Card
+          style={styles.formCard}
+          onPress={() => router.push('/invoices/email-inbox' as any)}
+        >
+          <SectionHeader
+            title={t('inboundEmail.title', { defaultValue: 'Direct Supplier Email' })}
+          />
+          <View style={styles.fieldRow}>
+            <Text style={styles.fieldLabel}>
+              {t('inboundEmail.addressCardTitle', { defaultValue: 'Supplier Inbox Address' })}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Text style={[styles.fieldVal, { color: Colors.brand.primary }]}>
+                {inboundEmailAddress}
+              </Text>
+              <VectorIcon name="ChevronRight" size={15} color={Colors.brand.primary} />
+            </View>
+          </View>
+          <View style={styles.fieldRow}>
+            <Text style={styles.fieldLabel}>
+              {t('netGross.inventoryValuationBasis', { defaultValue: 'Inventory Amount Basis' })}
+            </Text>
+            <Badge variant="green">
+              {t('netGross.alwaysNetBadge', { defaultValue: 'Always Net (excl. VAT)' })}
+            </Badge>
           </View>
         </Card>
       </ScrollView>

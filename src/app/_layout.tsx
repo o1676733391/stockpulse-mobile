@@ -178,6 +178,13 @@ export default function RootLayout() {
                 }}
               />
               <Stack.Screen
+                name="invoices/email-inbox"
+                options={{
+                  headerShown: false,
+                  presentation: 'card',
+                }}
+              />
+              <Stack.Screen
                 name="notifications"
                 options={{
                   headerShown: false,

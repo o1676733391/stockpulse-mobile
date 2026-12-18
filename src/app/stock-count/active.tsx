@@ -5,6 +5,7 @@ import { Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme'
 import { useI18n } from '@/i18n';
 import { stockCountService } from '@/services/stockCountService';
 import { StockCountItem } from '@/types/inventory';
+import { WeightBasis, calculateNetQuantity } from '@/utils/netGrossCalculator';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -33,6 +34,8 @@ export default function ActiveStockCountScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [idx, setIdx] = useState(0);
   const [counts, setCounts] = useState<Record<number, string>>({});
+  const [weightBasisMap, setWeightBasisMap] = useState<Record<number, WeightBasis>>({});
+  const [tareMap, setTareMap] = useState<Record<number, string>>({});
   const [showNote, setShowNote] = useState(false);
   const [notes, setNotes] = useState<Record<number, string>>({});
 
@@ -67,8 +70,15 @@ export default function ActiveStockCountScreen() {
   const total = items.length;
   const currentItem = items[idx] || items[0] || { id: '', name: 'Loading...', sku: '', category: '', expected: 0, unit: '', location: '' };
   const currentValue = counts[idx] ?? '';
-  const parsedValue = parseFloat(currentValue);
-  const hasValue = !isNaN(parsedValue) && currentValue !== '';
+  const currentWeightBasis: WeightBasis = weightBasisMap[idx] || 'net';
+  const currentTareStr = tareMap[idx] ?? '';
+  const currentTareNum = parseFloat(currentTareStr.replace(',', '.')) || 0;
+  const rawParsedValue = parseFloat(currentValue);
+  const hasValue = !isNaN(rawParsedValue) && currentValue !== '';
+  const netCalc = hasValue
+    ? calculateNetQuantity(rawParsedValue, currentWeightBasis, currentTareNum)
+    : null;
+  const parsedValue = netCalc ? netCalc.netQuantity : NaN;
 
   const variance = hasValue ? parsedValue - currentItem.expected : null;
   const variancePct =
@@ -128,7 +138,10 @@ export default function ActiveStockCountScreen() {
         items.forEach((it, i) => {
           const val = counts[i];
           if (val !== undefined && val !== '') {
-            formattedCounts[it.id] = parseFloat(val);
+            const raw = parseFloat(val);
+            const basis: WeightBasis = weightBasisMap[i] || 'net';
+            const tare = parseFloat((tareMap[i] || '').replace(',', '.')) || 0;
+            formattedCounts[it.id] = calculateNetQuantity(raw, basis, tare).netQuantity;
           }
         });
         const result = await stockCountService.submitCount(formattedCounts, sessionId);
@@ -257,10 +270,77 @@ export default function ActiveStockCountScreen() {
 
         {/* ── PHYSICAL (Is) Input Card ── */}
         <View style={styles.physicalSection}>
-          <View style={styles.physicalHeaderRow}>
-            <View style={styles.greenDot} />
-            <Text style={styles.physicalLabel}>{t('stockMetric.actualIs')}</Text>
+          <View style={styles.physicalHeaderSpaceBetween}>
+            <View style={styles.physicalHeaderRow}>
+              <View style={styles.greenDot} />
+              <Text style={styles.physicalLabel}>
+                {t('stockMetric.actualIs')} ({t('netGross.netShort', { defaultValue: 'Net' })})
+              </Text>
+            </View>
+
+            {/* Net vs Gross (Tare) Switcher */}
+            <View style={styles.basisSwitchPill}>
+              <Pressable
+                onPress={() =>
+                  setWeightBasisMap((prev) => ({ ...prev, [idx]: 'net' }))
+                }
+                style={[
+                  styles.basisSwitchOption,
+                  currentWeightBasis === 'net' && styles.basisSwitchOptionActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.basisSwitchText,
+                    currentWeightBasis === 'net' && styles.basisSwitchTextActive,
+                  ]}
+                >
+                  {t('netGross.netLabel', { defaultValue: 'Net' })}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() =>
+                  setWeightBasisMap((prev) => ({ ...prev, [idx]: 'gross' }))
+                }
+                style={[
+                  styles.basisSwitchOption,
+                  currentWeightBasis === 'gross' && styles.basisSwitchOptionActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.basisSwitchText,
+                    currentWeightBasis === 'gross' && styles.basisSwitchTextActive,
+                  ]}
+                >
+                  {t('netGross.grossTareLabel', { defaultValue: 'Gross (Tare)' })}
+                </Text>
+              </Pressable>
+            </View>
           </View>
+
+          {currentWeightBasis === 'gross' && (
+            <View style={styles.tareInputRow}>
+              <Text style={styles.tareInputLabel}>
+                {t('netGross.tareWeightLabel', { defaultValue: 'Container / Tare' })} ({currentItem.unit}):
+              </Text>
+              <TextInput
+                value={currentTareStr}
+                onChangeText={(txt) =>
+                  setTareMap((prev) => ({ ...prev, [idx]: txt.replace(/[^0-9.,]/g, '') }))
+                }
+                keyboardType="decimal-pad"
+                placeholder="0.0"
+                placeholderTextColor={Colors.neutral.textTertiary}
+                style={styles.tareField}
+              />
+              {hasValue && netCalc && (
+                <Text style={styles.tareNetResult}>
+                  = {netCalc.netQuantity} {currentItem.unit} {t('netGross.netShort', { defaultValue: 'Net' })}
+                </Text>
+              )}
+            </View>
+          )}
 
           {/* Big Input Number Box */}
           <View
@@ -271,16 +351,27 @@ export default function ActiveStockCountScreen() {
               hasValue && isMatch && styles.inputBoxMatch,
             ]}
           >
-            <Text
-              style={[
-                styles.inputValueText,
-                hasValue && isMajor && { color: Colors.critical.dark },
-                hasValue && isMinor && { color: Colors.warning.dark },
-                hasValue && isMatch && { color: Colors.brand.dark },
-              ]}
-            >
-              {currentValue || '—'}
-            </Text>
+            <View>
+              <Text
+                style={[
+                  styles.inputValueText,
+                  hasValue && isMajor && { color: Colors.critical.dark },
+                  hasValue && isMinor && { color: Colors.warning.dark },
+                  hasValue && isMatch && { color: Colors.brand.dark },
+                ]}
+              >
+                {currentValue || '—'}
+              </Text>
+              {currentWeightBasis === 'gross' && hasValue && netCalc && (
+                <Text style={styles.netSubDisplay}>
+                  {t('netGross.recordedNetQty', {
+                    qty: netCalc.netQuantity,
+                    unit: currentItem.unit,
+                    defaultValue: `Recorded Net: ${netCalc.netQuantity} ${currentItem.unit}`,
+                  })}
+                </Text>
+              )}
+            </View>
             <Text
               style={[
                 styles.inputUnitText,
@@ -759,5 +850,77 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.8,
+  },
+  physicalHeaderSpaceBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  basisSwitchPill: {
+    flexDirection: 'row',
+    backgroundColor: Colors.neutral.surface,
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+    borderRadius: Radius.full,
+    padding: 2,
+  },
+  basisSwitchOption: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
+  },
+  basisSwitchOptionActive: {
+    backgroundColor: Colors.brand.primary,
+  },
+  basisSwitchText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.neutral.textSecondary,
+  },
+  basisSwitchTextActive: {
+    color: '#ffffff',
+    fontWeight: '700',
+  },
+  tareInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    backgroundColor: '#fffbeb',
+    borderColor: '#fde68a',
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 6,
+    marginBottom: 4,
+  },
+  tareInputLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#92400e',
+  },
+  tareField: {
+    width: 64,
+    height: 30,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#fcd34d',
+    borderRadius: Radius.sm,
+    paddingHorizontal: 8,
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.neutral.textPrimary,
+  },
+  tareNetResult: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#047857',
+    marginLeft: 'auto',
+  },
+  netSubDisplay: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#047857',
+    marginTop: 2,
   },
 });

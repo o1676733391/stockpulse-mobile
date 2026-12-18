@@ -8,6 +8,12 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { GoogleAuth } from 'google-auth-library';
 import {
+  calculateNetAmount,
+  calculateNetQuantity,
+  detectAmountBasis,
+  detectWeightBasis,
+} from '../../common/utils/net-gross.util';
+import {
   IOcrProvider,
   OcrProcessOptions,
   OcrProviderType,
@@ -27,8 +33,9 @@ Document Context: Customer Order / Sales Invoice / POS Register Z-Report
 Extraction Guidelines:
 1. Extract every individual dish, beverage, or sold menu item. Clean up prefixes or register codes from the description (e.g. '012 Cheeseburger Double' -> description: 'Cheeseburger Double', rawText: '012 Cheeseburger Double').
 2. Parse sold portion quantities. If a line indicates multiple quantities (e.g. '3x Flat White @ 3.80'), set quantity: 3, unitPrice: 3.80, totalPrice: 11.40.
-3. Parse European comma decimals (12,50 -> 12.50).
-4. Assign realistic extraction confidence scores (0.0 to 1.0).
+3. Determine whether line prices are 'net' (Netto / excl. VAT) or 'gross' (Brutto / incl. VAT) and report amountBasis and vatRate (e.g. 7 or 19).
+4. Parse European comma decimals (12,50 -> 12.50).
+5. Assign realistic extraction confidence scores (0.0 to 1.0).
 
 Respond ONLY with valid JSON conforming to this schema:
 {
@@ -37,6 +44,8 @@ Respond ONLY with valid JSON conforming to this schema:
     "date": "YYYY-MM-DD",
     "supplierName": "Merchant or Restaurant Name",
     "currency": "EUR",
+    "amountBasis": "gross",
+    "vatRate": 19,
     "netAmount": 0.0,
     "taxAmount": 0.0,
     "totalAmount": 0.0
@@ -49,25 +58,29 @@ Respond ONLY with valid JSON conforming to this schema:
       "quantity": 1,
       "unitPrice": 14.0,
       "totalPrice": 14.0,
+      "vatRate": 19,
       "confidence": 0.98
     }
   ]
 }`;
 
 export const GOODS_RECEIPT_PROMPT = `You are an expert F&B (Food & Beverage) OCR and Inbound Supply Chain AI agent specialized in supplier delivery notes, goods receipt slips, vendor purchase invoices, and warehouse receiving manifests (Lieferschein, Wareneingangsbeleg, Lieferantenrechnung, Factuur, Delivery Note).
-Your goal is to extract delivered raw food materials, ingredients, package quantities, units of measure, lot/batch numbers, and unit costs to record incoming stock directly into the warehouse inventory.
+Your goal is to extract delivered raw food materials, ingredients, package quantities, units of measure, lot/batch numbers, and NET unit costs to record incoming stock directly into the warehouse inventory.
 
 Document Context: Supplier Delivery Note / Goods Receipt / Vendor Invoice
-- English: 'Delivery Note', 'Goods Receipt', 'Vendor Invoice', 'Bill of Lading', 'Supplier', 'Delivered Qty', 'Unit Cost'
-- German: 'Lieferschein', 'Wareneingang', 'Lieferantenrechnung', 'Lieferschein-Nr', 'Lieferant', 'Menge / ME', 'Einzelpreis', 'Gesamtpreis', 'Charge / MHD'
-- Dutch: 'Pakbon', 'Goederenontvangst', 'Leveranciersfactuur', 'Leveringsbon', 'Aantal', 'Prijs per eenheid'
+- English: 'Delivery Note', 'Goods Receipt', 'Vendor Invoice', 'Bill of Lading', 'Supplier', 'Delivered Qty', 'Unit Cost', 'Net', 'Gross', 'Tare', 'Excl. VAT', 'Incl. VAT'
+- German: 'Lieferschein', 'Wareneingang', 'Lieferantenrechnung', 'Lieferschein-Nr', 'Lieferant', 'Menge / ME', 'Einzelpreis', 'Gesamtpreis', 'Netto', 'Brutto', 'Tara', 'Nettogewicht', 'Bruttogewicht', 'Abtropfgewicht', 'zzgl. MwSt', 'inkl. MwSt', 'Charge / MHD'
+- Dutch: 'Pakbon', 'Goederenontvangst', 'Leveranciersfactuur', 'Leveringsbon', 'Aantal', 'Prijs per eenheid', 'Netto', 'Bruto'
 
 Extraction Guidelines:
 1. Extract inbound raw food ingredients, beverages, and culinary supplies (e.g. 'Whole Milk 3.5%', 'Chicken Breast Fillet', 'Potatoes Agria 25kg').
 2. Identify the unit of measure ('kg', 'g', 'L', 'ml', 'pcs', 'can', 'bottle', 'pack', 'box', 'crate').
-3. Distinguish package quantity vs total volume (e.g. '5 x 2.0 kg' -> quantity: 10, unitPrice: cost per unit, or preserve standard unit quantity).
-4. Extract vendor name (Metro, Transgourmet, Sysco, etc.) and delivery slip/invoice number.
-5. Parse European comma decimals (12,50 -> 12.50). Assign realistic confidence (0.0 to 1.0).
+3. CRITICAL - NET VS GROSS RULE: Inventory MUST ALWAYS be taken as the NET amount.
+   - Determine whether prices on the document are 'net' (Netto / zzgl. MwSt / excl. VAT) or 'gross' (Brutto / inkl. MwSt / incl. VAT). Set metadata.amountBasis accordingly and extract vatRate (e.g. 7 for food, 19 for drinks/standard).
+   - Determine whether quantities/weights are 'net' (Nettogewicht / Abtropfgewicht / net weight) or 'gross' (Bruttogewicht / incl. packaging/tara). If both Gross and Net (or Tare) appear, always extract netQuantity (and grossQuantity / tareWeight if printed).
+4. Distinguish package quantity vs total volume (e.g. '5 x 2.0 kg' -> quantity: 10, unit: 'kg').
+5. Extract vendor name (Metro, Transgourmet, Sysco, etc.) and delivery slip/invoice number.
+6. Parse European comma decimals (12,50 -> 12.50). Assign realistic confidence (0.0 to 1.0).
 
 Respond ONLY with valid JSON conforming to this schema:
 {
@@ -76,6 +89,8 @@ Respond ONLY with valid JSON conforming to this schema:
     "date": "YYYY-MM-DD",
     "supplierName": "Supplier / Vendor Name",
     "currency": "EUR",
+    "amountBasis": "net",
+    "vatRate": 7,
     "netAmount": 0.0,
     "taxAmount": 0.0,
     "totalAmount": 0.0
@@ -86,8 +101,15 @@ Respond ONLY with valid JSON conforming to this schema:
       "description": "Standard raw material / ingredient name",
       "rawText": "Exact printed delivery line item text",
       "quantity": 10.0,
+      "unit": "kg",
+      "weightBasis": "net",
+      "grossQuantity": 10.5,
+      "tareWeight": 0.5,
+      "netQuantity": 10.0,
       "unitPrice": 4.50,
       "totalPrice": 45.0,
+      "amountBasis": "net",
+      "vatRate": 7,
       "confidence": 0.98
     }
   ]
@@ -283,30 +305,154 @@ export class GeminiVisionProvider implements IOcrProvider {
         );
       }
 
-      const lineItems: RawOcrLineItem[] = Array.isArray(parsed.lineItems)
-        ? parsed.lineItems.map((item: any, idx: number) => ({
-            lineNumber: typeof item.lineNumber === 'number' ? item.lineNumber : idx + 1,
-            rawText: item.rawText || item.description || `Item ${idx + 1}`,
-            description: item.description || item.rawText || `Item ${idx + 1}`,
-            articleNumber: item.articleNumber || undefined,
-            quantity: typeof item.quantity === 'number' && item.quantity > 0 ? item.quantity : 1,
-            unitPrice: typeof item.unitPrice === 'number' ? item.unitPrice : undefined,
-            totalPrice: typeof item.totalPrice === 'number' ? item.totalPrice : undefined,
-            confidence:
-              typeof item.confidence === 'number'
-                ? Math.min(Math.max(item.confidence, 0.1), 1.0)
-                : 0.95,
-          }))
-        : [];
+      const rawItems = Array.isArray(parsed.lineItems) ? parsed.lineItems : [];
+      const rawLineSum = rawItems.reduce((sum: number, it: any) => {
+        const lineTotal =
+          typeof it.totalPrice === 'number'
+            ? it.totalPrice
+            : typeof it.unitPrice === 'number' && typeof it.quantity === 'number'
+            ? it.unitPrice * it.quantity
+            : 0;
+        return sum + lineTotal;
+      }, 0);
+
+      const combinedText = [
+        parsed.metadata?.supplierName || '',
+        parsed.metadata?.documentNumber || '',
+        ...rawItems.map((it: any) => `${it.rawText || ''} ${it.description || ''}`),
+      ].join(' ');
+
+      const explicitDocBasis =
+        parsed.metadata?.amountBasis === 'net' || parsed.metadata?.amountBasis === 'gross'
+          ? parsed.metadata.amountBasis
+          : undefined;
+
+      const docBasisDetection = detectAmountBasis({
+        explicitBasis: explicitDocBasis,
+        rawText: combinedText,
+        netTotal: typeof parsed.metadata?.netAmount === 'number' ? parsed.metadata.netAmount : undefined,
+        taxAmount: typeof parsed.metadata?.taxAmount === 'number' ? parsed.metadata.taxAmount : undefined,
+        grossTotal: typeof parsed.metadata?.totalAmount === 'number' ? parsed.metadata.totalAmount : undefined,
+        lineItemsSum: rawLineSum > 0 ? rawLineSum : undefined,
+        defaultVatRatePct: typeof parsed.metadata?.vatRate === 'number' ? parsed.metadata.vatRate : 7,
+      });
+
+      const lineItems: RawOcrLineItem[] = rawItems.map((item: any, idx: number) => {
+        const rawTextStr = item.rawText || item.description || `Item ${idx + 1}`;
+        const rawQty = typeof item.quantity === 'number' && item.quantity > 0 ? item.quantity : 1;
+
+        const explicitWeightBasis =
+          item.weightBasis === 'net' || item.weightBasis === 'gross'
+            ? item.weightBasis
+            : undefined;
+        const weightInfo = detectWeightBasis(rawTextStr, explicitWeightBasis);
+        const tareWeight =
+          typeof item.tareWeight === 'number' && item.tareWeight > 0
+            ? item.tareWeight
+            : weightInfo.extractedTare || 0;
+
+        let netQuantity = rawQty;
+        let grossQuantity = typeof item.grossQuantity === 'number' ? item.grossQuantity : rawQty;
+        if (typeof item.netQuantity === 'number' && item.netQuantity > 0) {
+          netQuantity = item.netQuantity;
+        } else if (weightInfo.extractedNetQty !== undefined && weightInfo.extractedNetQty > 0) {
+          netQuantity = weightInfo.extractedNetQty;
+        } else {
+          const qtyCalc = calculateNetQuantity(rawQty, weightInfo.basis, tareWeight);
+          netQuantity = qtyCalc.netQuantity;
+          grossQuantity = qtyCalc.grossQuantity;
+        }
+
+        const itemBasis =
+          item.amountBasis === 'net' || item.amountBasis === 'gross'
+            ? item.amountBasis
+            : docBasisDetection.basis;
+        const itemVatRate =
+          typeof item.vatRate === 'number' && item.vatRate >= 0
+            ? item.vatRate
+            : docBasisDetection.vatRatePct;
+
+        let netUnitPrice: number | undefined;
+        let grossUnitPrice: number | undefined;
+        let netTotalPrice: number | undefined;
+
+        if (typeof item.unitPrice === 'number') {
+          const priceCalc = calculateNetAmount(item.unitPrice, itemBasis, itemVatRate);
+          netUnitPrice = priceCalc.netAmount;
+          grossUnitPrice = priceCalc.grossAmount;
+          netTotalPrice = Math.round(netUnitPrice * netQuantity * 100) / 100;
+        } else if (typeof item.totalPrice === 'number') {
+          const totalCalc = calculateNetAmount(item.totalPrice, itemBasis, itemVatRate);
+          netTotalPrice = totalCalc.netAmount;
+          if (netQuantity > 0) {
+            netUnitPrice = Math.round((totalCalc.netAmount / netQuantity) * 100) / 100;
+            grossUnitPrice = Math.round((totalCalc.grossAmount / netQuantity) * 100) / 100;
+          }
+        }
+
+        const effectiveUnitPrice = isGoodsReceipt
+          ? netUnitPrice
+          : typeof item.unitPrice === 'number'
+          ? item.unitPrice
+          : netUnitPrice;
+        const effectiveTotalPrice = isGoodsReceipt
+          ? netTotalPrice
+          : typeof item.totalPrice === 'number'
+          ? item.totalPrice
+          : netTotalPrice;
+
+        return {
+          lineNumber: typeof item.lineNumber === 'number' ? item.lineNumber : idx + 1,
+          rawText: rawTextStr,
+          description: item.description || item.rawText || `Item ${idx + 1}`,
+          articleNumber: item.articleNumber || undefined,
+          quantity: netQuantity,
+          unit: item.unit || undefined,
+          unitPrice: effectiveUnitPrice,
+          totalPrice: effectiveTotalPrice,
+          amountBasis: itemBasis,
+          vatRate: itemVatRate,
+          netUnitPrice,
+          grossUnitPrice,
+          weightBasis: weightInfo.basis,
+          grossQuantity,
+          tareWeight: tareWeight > 0 ? tareWeight : undefined,
+          netQuantity,
+          confidence:
+            typeof item.confidence === 'number'
+              ? Math.min(Math.max(item.confidence, 0.1), 1.0)
+              : 0.95,
+        };
+      });
+
+      const computedNetSum = lineItems.reduce(
+        (sum, l) => sum + ((l.netUnitPrice ?? l.unitPrice ?? 0) * l.quantity),
+        0,
+      );
+      const rawTotal = typeof parsed.metadata?.totalAmount === 'number' ? parsed.metadata.totalAmount : undefined;
+      const rawNet = typeof parsed.metadata?.netAmount === 'number' ? parsed.metadata.netAmount : undefined;
+      const rawTax = typeof parsed.metadata?.taxAmount === 'number' ? parsed.metadata.taxAmount : undefined;
+
+      const resolvedNetAmount =
+        rawNet !== undefined
+          ? rawNet
+          : rawTotal !== undefined
+          ? calculateNetAmount(rawTotal, docBasisDetection.basis, docBasisDetection.vatRatePct).netAmount
+          : computedNetSum > 0
+          ? Math.round(computedNetSum * 100) / 100
+          : undefined;
 
       const metadata: RawOcrMetadata = {
         documentNumber: parsed.metadata?.documentNumber || `POS-${Date.now().toString().slice(-6)}`,
         date: parsed.metadata?.date || new Date().toISOString().slice(0, 10),
         supplierName: parsed.metadata?.supplierName || 'Restaurant POS Till',
         currency: parsed.metadata?.currency || options?.expectedCurrency || 'EUR',
-        netAmount: typeof parsed.metadata?.netAmount === 'number' ? parsed.metadata.netAmount : undefined,
-        taxAmount: typeof parsed.metadata?.taxAmount === 'number' ? parsed.metadata.taxAmount : undefined,
-        totalAmount: typeof parsed.metadata?.totalAmount === 'number' ? parsed.metadata.totalAmount : undefined,
+        amountBasis: docBasisDetection.basis,
+        vatRate: docBasisDetection.vatRatePct,
+        amountBasisReason: docBasisDetection.reason,
+        netAmount: resolvedNetAmount,
+        taxAmount: rawTax,
+        totalAmount: rawTotal,
       };
 
       const sumConfidence = lineItems.reduce((acc, l) => acc + l.confidence, 0);

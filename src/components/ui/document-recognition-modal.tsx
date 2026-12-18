@@ -153,12 +153,43 @@ export function DocumentRecognitionModal({
                 </View>
               )}
 
-              {recognition.totalGross !== undefined && (
+              {recognition.subtotal !== undefined && (
                 <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>{isDe ? 'Gesamtbetrag (Brutto)' : 'Total Gross'}:</Text>
-                  <Text style={styles.detailValueBold}>{formatCurrency(recognition.totalGross)}</Text>
+                  <Text style={styles.detailLabel}>
+                    {isDe ? 'Nettobetrag (Inventarwert)' : 'Net Amount (Inventory Basis)'}:
+                  </Text>
+                  <Text style={[styles.detailValueBold, { color: '#059669' }]}>
+                    {formatCurrency(recognition.subtotal)}
+                  </Text>
                 </View>
               )}
+
+              {recognition.totalGross !== undefined && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>
+                    {isDe
+                      ? `Gesamtbetrag (Brutto${recognition.vatRate ? `, inkl. ${recognition.vatRate}% MwSt` : ''})`
+                      : `Total Gross${recognition.vatRate ? ` (incl. ${recognition.vatRate}% VAT)` : ''}`}
+                    :
+                  </Text>
+                  <Text style={styles.detailValue}>{formatCurrency(recognition.totalGross)}</Text>
+                </View>
+              )}
+
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>
+                  {isDe ? 'Erkannte Preisbasis' : 'Detected Price Basis'}:
+                </Text>
+                <Badge variant={recognition.amountBasis === 'gross' ? 'amber' : 'green'}>
+                  {recognition.amountBasis === 'gross'
+                    ? isDe
+                      ? 'Brutto → Netto konvertiert'
+                      : 'Gross → Converted to Net'
+                    : isDe
+                    ? 'Netto (exkl. MwSt)'
+                    : 'Net (excl. VAT)'}
+                </Badge>
+              </View>
 
               {recognition.skipDebtDeduction !== undefined && recognition.skipDebtDeduction > 0 && (
                 <View style={styles.detailRow}>

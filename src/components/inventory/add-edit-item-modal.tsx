@@ -6,6 +6,12 @@ import { useI18n } from '@/i18n/I18nContext';
 import { inventoryService } from '@/services/inventoryService';
 import { UpperGroup, upperGroupService } from '@/services/upperGroupService';
 import { InventoryItem } from '@/types/inventory';
+import {
+  AmountBasis,
+  WeightBasis,
+  calculateNetAmount,
+  calculateNetQuantity,
+} from '@/utils/netGrossCalculator';
 import React, { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -36,7 +42,7 @@ export function AddEditInventoryModal({
   initialItem,
 }: AddEditInventoryModalProps) {
   const insets = useSafeAreaInsets();
-  const { t, language } = useI18n();
+  const { t, language, formatCurrency } = useI18n();
   const isEdit = !!initialItem;
 
   const [sku, setSku] = useState('');
@@ -46,10 +52,14 @@ export function AddEditInventoryModal({
   const [targetStock, setTargetStock] = useState('20');
   const [safetyStock, setSafetyStock] = useState('5');
   const [costPerUnit, setCostPerUnit] = useState('2.50');
+  const [costInputBasis, setCostInputBasis] = useState<AmountBasis>('net');
+  const [costVatRate, setCostVatRate] = useState<number>(7);
   const [storageArea, setStorageArea] = useState('');
   const [shelfLifeDays, setShelfLifeDays] = useState('14');
   const [barcode, setBarcode] = useState('');
   const [initialStock, setInitialStock] = useState('10');
+  const [stockInputBasis, setStockInputBasis] = useState<WeightBasis>('net');
+  const [tareWeight, setTareWeight] = useState('0');
 
   // Upper Groups (Obergruppen) state
   const [upperGroups, setUpperGroups] = useState<UpperGroup[]>([]);
@@ -137,9 +147,14 @@ export function AddEditInventoryModal({
       return;
     }
 
-    const targetNum = parseFloat(targetStock) || 0;
-    const safetyNum = parseFloat(safetyStock) || 0;
-    const costNum = parseFloat(costPerUnit) || 0;
+    const targetNum = parseFloat(targetStock.replace(',', '.')) || 0;
+    const safetyNum = parseFloat(safetyStock.replace(',', '.')) || 0;
+    const rawCostNum = parseFloat(costPerUnit.replace(',', '.')) || 0;
+    const netCostCalc = calculateNetAmount(rawCostNum, costInputBasis, costVatRate);
+    const costNum = netCostCalc.netAmount;
+    const rawInitStockNum = parseFloat(initialStock.replace(',', '.')) || 0;
+    const tareNum = parseFloat(tareWeight.replace(',', '.')) || 0;
+    const netStockCalc = calculateNetQuantity(rawInitStockNum, stockInputBasis, tareNum);
     const shelfNum = parseInt(shelfLifeDays, 10) || 14;
     const selectedCategory =
       category.trim() ||
@@ -157,6 +172,8 @@ export function AddEditInventoryModal({
           targetStock: targetNum,
           safetyStock: safetyNum,
           costPerUnit: costNum,
+          costBasis: 'net',
+          defaultVatRate: costVatRate,
           storageArea: storageArea.trim() || undefined,
           shelfLifeDays: shelfNum,
           barcode: barcode.trim() || undefined,
@@ -174,10 +191,13 @@ export function AddEditInventoryModal({
           targetStock: targetNum,
           safetyStock: safetyNum,
           costPerUnit: costNum,
+          costBasis: 'net',
+          defaultVatRate: costVatRate,
+          tareWeight: tareNum > 0 ? tareNum : undefined,
           storageArea: storageArea.trim() || undefined,
           shelfLifeDays: shelfNum,
           barcode: barcode.trim() || undefined,
-          physicalStock: parseFloat(initialStock) || 0,
+          physicalStock: netStockCalc.netQuantity,
         };
 
         const created = await inventoryService.createItem(payload);
@@ -456,7 +476,9 @@ export function AddEditInventoryModal({
             {/* Cost & Initial Stock */}
             <View style={styles.formRow}>
               <View style={[styles.formCol, { flex: 1 }]}>
-                <Text style={styles.label}>{t('inventory.costPerUnit')} (€)</Text>
+                <Text style={styles.label}>
+                  {t('inventory.costPerUnit')} (€ · {costInputBasis === 'net' ? t('netGross.netShort', { defaultValue: 'Net' }) : t('netGross.grossShort', { defaultValue: 'Gross' })})
+                </Text>
                 <TextInput
                   value={costPerUnit}
                   onChangeText={setCostPerUnit}
@@ -469,16 +491,165 @@ export function AddEditInventoryModal({
 
               {!isEdit && (
                 <View style={[styles.formCol, { flex: 1 }]}>
-                  <Text style={styles.label}>{t('inventory.initialStock')}</Text>
+                  <Text style={styles.label}>
+                    {t('inventory.initialStock')} ({stockInputBasis === 'net' ? t('netGross.netShort', { defaultValue: 'Net' }) : t('netGross.grossShort', { defaultValue: 'Gross' })})
+                  </Text>
                   <TextInput
                     value={initialStock}
                     onChangeText={setInitialStock}
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     placeholder="10"
                     placeholderTextColor={Colors.neutral.textTertiary}
                     style={styles.input}
                   />
                 </View>
+              )}
+            </View>
+
+            {/* Net vs Gross (VAT & Tare) Determination Panel */}
+            <View style={styles.netGrossPanel}>
+              <View style={styles.netGrossHeaderRow}>
+                <VectorIcon name="ShieldCheck" size={14} color={Colors.brand.primary} />
+                <Text style={styles.netGrossHeaderText}>
+                  {t('netGross.inventoryAlwaysNet', {
+                    defaultValue: 'Inventory is always stored as Net amount',
+                  })}
+                </Text>
+              </View>
+
+              <View style={styles.netGrossToggleRow}>
+                <Text style={styles.netGrossMiniLabel}>
+                  {t('netGross.priceInputBasis', { defaultValue: 'Price Input' })}:
+                </Text>
+                <View style={styles.miniPillGroup}>
+                  {(['net', 'gross'] as AmountBasis[]).map((b) => (
+                    <Pressable
+                      key={b}
+                      onPress={() => setCostInputBasis(b)}
+                      style={[
+                        styles.miniPill,
+                        costInputBasis === b && styles.miniPillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.miniPillText,
+                          costInputBasis === b && styles.miniPillTextActive,
+                        ]}
+                      >
+                        {b === 'net'
+                          ? t('netGross.netLabel', { defaultValue: 'Net' })
+                          : t('netGross.grossLabel', { defaultValue: 'Gross' })}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                {costInputBasis === 'gross' && (
+                  <View style={styles.miniPillGroup}>
+                    {[7, 19].map((rate) => (
+                      <Pressable
+                        key={rate}
+                        onPress={() => setCostVatRate(rate)}
+                        style={[
+                          styles.miniPill,
+                          costVatRate === rate && styles.miniPillActiveAmber,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.miniPillText,
+                            costVatRate === rate && styles.miniPillTextActiveAmber,
+                          ]}
+                        >
+                          {rate}%
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </View>
+
+              {costInputBasis === 'gross' && (
+                <Text style={styles.netCalculatedHint}>
+                  {t('netGross.computedNetCost', {
+                    net: formatCurrency(
+                      calculateNetAmount(
+                        parseFloat(costPerUnit.replace(',', '.')) || 0,
+                        'gross',
+                        costVatRate,
+                      ).netAmount,
+                    ),
+                    vat: costVatRate,
+                    defaultValue: `Saved Inventory Net Cost: ${formatCurrency(
+                      calculateNetAmount(
+                        parseFloat(costPerUnit.replace(',', '.')) || 0,
+                        'gross',
+                        costVatRate,
+                      ).netAmount,
+                    )} (excl. ${costVatRate}% VAT)`,
+                  })}
+                </Text>
+              )}
+
+              {!isEdit && (
+                <>
+                  <View style={[styles.netGrossToggleRow, { marginTop: 4 }]}>
+                    <Text style={styles.netGrossMiniLabel}>
+                      {t('netGross.weightInputBasis', { defaultValue: 'Qty / Weight' })}:
+                    </Text>
+                    <View style={styles.miniPillGroup}>
+                      {(['net', 'gross'] as WeightBasis[]).map((wb) => (
+                        <Pressable
+                          key={wb}
+                          onPress={() => setStockInputBasis(wb)}
+                          style={[
+                            styles.miniPill,
+                            stockInputBasis === wb && styles.miniPillActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.miniPillText,
+                              stockInputBasis === wb && styles.miniPillTextActive,
+                            ]}
+                          >
+                            {wb === 'net'
+                              ? t('netGross.netLabel', { defaultValue: 'Net' })
+                              : t('netGross.grossTareLabel', { defaultValue: 'Gross (Tare)' })}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+
+                  {stockInputBasis === 'gross' && (
+                    <View style={styles.tareRow}>
+                      <Text style={styles.netGrossMiniLabel}>
+                        {t('netGross.tareWeightLabel', { defaultValue: 'Tare' })} ({unit}):
+                      </Text>
+                      <TextInput
+                        value={tareWeight}
+                        onChangeText={setTareWeight}
+                        keyboardType="decimal-pad"
+                        placeholder="0.5"
+                        placeholderTextColor={Colors.neutral.textTertiary}
+                        style={styles.tareMiniInput}
+                      />
+                      <Text style={styles.netCalculatedHint}>
+                        → {t('netGross.netShort', { defaultValue: 'Net' })}:{' '}
+                        {
+                          calculateNetQuantity(
+                            parseFloat(initialStock.replace(',', '.')) || 0,
+                            'gross',
+                            parseFloat(tareWeight.replace(',', '.')) || 0,
+                          ).netQuantity
+                        }{' '}
+                        {unit}
+                      </Text>
+                    </View>
+                  )}
+                </>
               )}
             </View>
 
@@ -770,5 +941,89 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.md,
     borderTopWidth: 1,
     borderTopColor: Colors.neutral.borderLight,
+  },
+  netGrossPanel: {
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    borderRadius: Radius.lg,
+    padding: Spacing.sm + 2,
+    gap: Spacing.xs,
+  },
+  netGrossHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  netGrossHeaderText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#065f46',
+  },
+  netGrossToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+  },
+  netGrossMiniLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.neutral.textSecondary,
+  },
+  miniPillGroup: {
+    flexDirection: 'row',
+    backgroundColor: '#ffffff',
+    borderRadius: Radius.full,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    gap: 2,
+  },
+  miniPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+  },
+  miniPillActive: {
+    backgroundColor: Colors.brand.primary,
+  },
+  miniPillActiveAmber: {
+    backgroundColor: '#f59e0b',
+  },
+  miniPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.neutral.textSecondary,
+  },
+  miniPillTextActive: {
+    color: '#ffffff',
+    fontWeight: '700',
+  },
+  miniPillTextActiveAmber: {
+    color: '#ffffff',
+    fontWeight: '700',
+  },
+  netCalculatedHint: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#047857',
+  },
+  tareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    marginTop: 2,
+  },
+  tareMiniInput: {
+    width: 68,
+    height: 32,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+    borderRadius: Radius.sm,
+    paddingHorizontal: 8,
+    fontSize: 12,
+    color: Colors.neutral.textPrimary,
   },
 });

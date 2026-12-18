@@ -53,12 +53,36 @@ export default function OCRProcessingScreen() {
     }, 600);
 
     try {
-      const result = await ocrService.processImage(params.imageUri, documentType);
+      const isDeliveryReceipt = documentType === 'goods_receipt';
+      const result = await ocrService.processImage(params.imageUri, documentType, {
+        autoCountInventory: isDeliveryReceipt,
+      });
       clearInterval(stepInterval);
       setCurrentStep(STEPS.length - 1);
       setIsProcessing(false);
 
       setTimeout(() => {
+        if (isDeliveryReceipt && result.inventoryAutoCounted) {
+          const counted = result.countedItems || result.report.autoCountedItems || [];
+          const totalUnits = result.report.items.reduce((sum, it) => sum + Number(it.qty || 0), 0);
+          router.replace({
+            pathname: '/scan/result',
+            params: {
+              reportId: result.report.id,
+              totalPortions: String(totalUnits),
+              menuItemCount: String(result.report.items.length),
+              deductionsJson: JSON.stringify(counted),
+              reportNumber: result.report.reportNumber || 'GR-REPORT',
+              date: result.report.date || new Date().toISOString().slice(0, 10),
+              documentType: 'goods_receipt',
+              autoCounted: 'true',
+              amountBasis: result.report.amountBasis || 'net',
+              vatRate: String(result.report.vatRate ?? 7),
+            },
+          } as any);
+          return;
+        }
+
         router.replace({
           pathname: '/scan/review',
           params: {

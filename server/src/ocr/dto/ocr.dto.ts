@@ -63,6 +63,23 @@ export class TriggerScanRequestDto {
   @IsOptional()
   @IsString()
   imageBase64?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Automatically count delivered items into inventory upon scan for delivery receipts/goods receipts',
+  })
+  @IsOptional()
+  @IsBoolean()
+  autoCountInventory?: boolean;
+
+  @ApiPropertyOptional({
+    example: 'net',
+    enum: ['net', 'gross'],
+    description: 'Optional explicit Net vs Gross indicator for document prices',
+  })
+  @IsOptional()
+  @IsEnum(['net', 'gross'])
+  amountBasis?: 'net' | 'gross';
 }
 
 export class UpdateOcrItemDto {
@@ -117,6 +134,22 @@ export class ConfirmOcrDeductionDto {
   @IsOptional()
   @IsString()
   reportId?: string;
+
+  @ApiPropertyOptional({
+    example: 'net',
+    enum: ['net', 'gross'],
+    description: 'Whether unit prices on this document are Net (excl. VAT) or Gross (incl. VAT); inventory always stores Net',
+  })
+  @IsOptional()
+  @IsEnum(['net', 'gross'])
+  amountBasis?: 'net' | 'gross';
+
+  @ApiPropertyOptional({ example: 7, description: 'VAT rate percentage used when converting Gross amounts to Net' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(35)
+  vatRate?: number;
 }
 
 export class CreateOcrItemDto {
@@ -326,6 +359,14 @@ export class OcrDocumentDetailResponseDto extends OcrDocumentResponseDto {
     netAmount?: number;
     taxAmount?: number;
     totalAmount?: number;
+    amountBasis?: 'net' | 'gross';
+    vatRate?: number;
+    amountBasisReason?: string;
+    inventoryAutoCounted?: boolean;
+    autoCountedAt?: string;
+    sourceChannel?: 'mobile_scan' | 'email_inbound' | 'document_import';
+    senderEmail?: string;
+    recipientEmail?: string;
   };
 
   @ApiProperty({ type: () => [OcrItemResponseDto] })

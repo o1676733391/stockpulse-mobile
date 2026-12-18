@@ -66,7 +66,9 @@
     "item": "Item",
     "you": "YOU",
     "order": "Order",
-    "orders": "Orders"
+    "orders": "Orders",
+    "next": "Siguiente",
+    "paused": "Pausado"
   },
   "navigation": {
     "home": "Inicio",
@@ -768,7 +770,15 @@
     },
     "cameraAccessNeeded": "Camera Access Needed",
     "cameraAccessDesc": "StockPulse uses the camera to scan POS daily register receipts and supplier goods receipts.",
-    "enableCamera": "Enable Camera"
+    "enableCamera": "Enable Camera",
+    "deliveryAutoCountedTitle": "Contado automáticamente en inventario",
+    "autoCountedBadge": "Auto-contado",
+    "countedItemsLabel": "Artículos contados (Neto)",
+    "totalInboundUnitsLabel": "Unidades netas añadidas",
+    "revertAutoCountTitle": "¿Deshacer conteo de inventario?",
+    "revertAutoCountDesc": "Se revertirán las cantidades añadidas automáticamente desde este albarán.",
+    "revertAction": "Deshacer conteo",
+    "revertSuccess": "Se revirtieron los cambios de inventario."
   },
   "recipes": {
     "title": "Recetas y Escandallos",
@@ -950,7 +960,12 @@
     "pushToPoqSuccess": "¡Faltantes agregados a las recomendaciones de pedido!",
     "searchPlaceholder": "Buscar eventos por título o contacto...",
     "emptyState": "No hay eventos programados",
-    "emptyStateDesc": "Planifique eventos de catering para calcular automáticamente las materias primas."
+    "emptyStateDesc": "Planifique eventos de catering para calcular automáticamente las materias primas.",
+    "modalTitle": "Planificar evento de catering",
+    "modalSubtitle": "Cree un banquete o evento para calcular los ingredientes BOM",
+    "eventNameLabel": "Nombre del evento",
+    "eventNamePlaceholder": "p. ej. Gala anual",
+    "scheduleAndCalculate": "Programar y calcular BOM"
   },
   "recipeTools": {
     "title": "Herramientas de Recetas y Menús",
@@ -1229,5 +1244,58 @@
     "loggedLosses": "Logged Losses",
     "cancelledOrders": "Cancelled Orders",
     "preppedWaste": "Prepped Food Wasted"
+  },
+  "netGross": {
+    "inventoryAlwaysNet": "Valor de inventario: Siempre Neto (sin IVA)",
+    "grossDetected": "Bruto → Neto",
+    "netDetected": "Neto",
+    "grossConvertHint": "Precios detectados como Bruto (incl. {{vat}}% IVA). Convertidos automáticamente a Neto.",
+    "netConfirmHint": "Precios en Neto (sin IVA), registrados directamente en inventario.",
+    "netLabel": "Neto",
+    "grossLabel": "Bruto",
+    "netShort": "Neto",
+    "grossShort": "Bruto",
+    "grossTareLabel": "Bruto (Tara)",
+    "priceInputBasis": "Precio",
+    "weightInputBasis": "Cant. / Peso",
+    "tareWeightLabel": "Envase / Tara",
+    "computedNetCost": "Coste neto guardado: {{net}} (sin {{vat}}% IVA)",
+    "recordedNetQty": "Registrado Neto: {{qty}} {{unit}}",
+    "convertedGrossToNet": "Bruto → Neto ({{vat}}% IVA deducido)",
+    "bookedAsNet": "Registrado como Neto (sin IVA)",
+    "inventoryValuationBasis": "Base del inventario",
+    "alwaysNetBadge": "Siempre Neto (sin IVA)"
+  },
+  "inboundEmail": {
+    "title": "Correo directo de proveedores",
+    "subtitle": "Reciba facturas y albaranes directamente en la app",
+    "bannerTitle": "Buzón directo de proveedores",
+    "bannerSub": "Los proveedores envían facturas y albaranes directamente a su correo (ej. invoice@test2.com)",
+    "deliveryBannerTitle": "Albaranes por correo → Inventario automático",
+    "deliveryBannerSub": "Configure su correo directo (ej. invoice@test2.com) para contar entregas automáticamente (Neto)",
+    "addressCardTitle": "Dirección de recepción",
+    "addressCardSub": "Los proveedores envían PDFs de facturas y albaranes aquí para importación automática.",
+    "shareBtn": "Compartir",
+    "shareTitle": "Correo de facturas StockPulse",
+    "shareMessage": "Por favor envíe todas las facturas y albaranes directamente a: {{email}}",
+    "invalidEmailTitle": "Correo inválido",
+    "invalidEmailDesc": "Ingrese una dirección válida (ej. invoice@test2.com).",
+    "emailUpdatedMsg": "Los proveedores ahora pueden enviar documentos directamente a {{email}}.",
+    "autoCountRuleTitle": "Contar albaranes automáticamente en inventario",
+    "autoCountRuleSub": "Los artículos recibidos por correo se suman automáticamente al inventario.",
+    "netOnlyRuleTitle": "Calcular siempre importes netos",
+    "netOnlyRuleSub": "Detecta automáticamente Neto vs Bruto y deduce el IVA antes de actualizar stock.",
+    "webhookEndpointLabel": "Webhook de reenvío de correo",
+    "testReceiveTitle": "Probar recepción directa",
+    "testReceiveSub": "Simule un documento Bruto enviado a {{email}} para probar la conversión a Neto y el conteo.",
+    "testDeliveryNoteBtn": "Probar albarán",
+    "testInvoiceBtn": "Probar factura",
+    "testDeliverySuccessTitle": "Albarán recibido y contado",
+    "testDeliverySuccessDesc": "Recibido en {{email}}. {{count}} artículos contados en inventario en Neto ({{net}}).",
+    "testInvoiceSuccessTitle": "Factura recibida",
+    "testInvoiceSuccessDesc": "Recibida en {{email}}. Convertida Bruto → Neto ({{net}}) y añadida a Facturas.",
+    "emptyTitle": "Sin correos de proveedores aún",
+    "emptySub": "Comparta {{email}} con sus proveedores. Las facturas y albaranes llegarán aquí automáticamente.",
+    "countedInInventory": "{{count}} contados en stock"
   }
 }

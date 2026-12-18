@@ -25,10 +25,18 @@ export interface OcrItem {
   artNr: string;
   item: string;
   recipeId?: string;
+  matchedItemId?: string;
   qty: number;
   confidence: number;
   unitPrice?: number;
   unit?: string;
+  amountBasis?: 'net' | 'gross';
+  vatRate?: number;
+  netUnitPrice?: number;
+  grossUnitPrice?: number;
+  weightBasis?: 'net' | 'gross';
+  grossQuantity?: number;
+  tareWeight?: number;
 }
 
 export interface OcrReport {
@@ -41,13 +49,19 @@ export interface OcrReport {
   status?: OcrDocumentStatus;
   items: OcrItem[];
   rawImageUrl?: string;
+  netAmount?: number;
   totalAmount?: number;
   vatAmount?: number;
+  vatRate?: number;
+  amountBasis?: 'net' | 'gross';
+  amountBasisReason?: string;
   vendorName?: string;
   isDuplicate?: boolean;
   duplicateOfId?: string;
   revertedAt?: string;
   revertReason?: string;
+  inventoryAutoCounted?: boolean;
+  autoCountedItems?: BomIngredientDeduction[];
 }
 
 export interface OcrHistoryItem {
