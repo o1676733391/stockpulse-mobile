@@ -17,10 +17,10 @@ on:
         required: true
         type: choice
         options:
-          - 'production:local'
           - 'production'
+          - 'production:local'
           - 'preview'
-        default: 'production:local'
+        default: 'production'
       auto_submit:
         description: 'Automatically submit to TestFlight / App Store Connect'
         required: true
@@ -163,58 +163,62 @@ jobs:
             '
           fi
 
-      - name: Validate iOS Local Credentials
+      - name: Validate iOS Credentials
         env:
           PLATFORM: ${{ github.event.inputs.platform || 'ios' }}
-          PROFILE: ${{ github.event.inputs.profile || 'production:local' }}
+          PROFILE: ${{ github.event.inputs.profile || 'production' }}
           AUTO_SUBMIT: ${{ github.event_name == 'push' && 'true' || github.event.inputs.auto_submit }}
         run: |
-          if [ "$PROFILE" = "production:local" ] && { [ "$PLATFORM" = "ios" ] || [ "$PLATFORM" = "all" ]; }; then
-            if [ ! -s credentials.json ]; then
-              echo "::error::Missing credentials.json for production:local iOS build. Configure CREDENTIALS_BUNDLE_BASE64, or CREDENTIALS_JSON + cert secrets, or IOS_DIST_CERT_P12_BASE64 + IOS_PROVISIONING_PROFILE_BASE64 + IOS_DIST_CERT_PASSWORD."
-              exit 1
-            fi
+          if [ "$PLATFORM" = "ios" ] || [ "$PLATFORM" = "all" ]; then
+            if [ "$PROFILE" = "production:local" ]; then
+              if [ ! -s credentials.json ]; then
+                echo "::error::Missing credentials.json for production:local iOS build. Configure CREDENTIALS_BUNDLE_BASE64, or CREDENTIALS_JSON + cert secrets, or IOS_DIST_CERT_P12_BASE64 + IOS_PROVISIONING_PROFILE_BASE64 + IOS_DIST_CERT_PASSWORD."
+                exit 1
+              fi
 
-            node -e '
-              const fs = require("fs");
-              const cp = require("child_process");
-              const creds = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
-              const ios = creds.ios || {};
-              const certPath = ios.distributionCertificate?.path;
-              const certPassword = ios.distributionCertificate?.password;
-              const profilePath = ios.provisioningProfilePath;
+              node -e '
+                const fs = require("fs");
+                const cp = require("child_process");
+                const creds = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+                const ios = creds.ios || {};
+                const certPath = ios.distributionCertificate?.path;
+                const certPassword = ios.distributionCertificate?.password;
+                const profilePath = ios.provisioningProfilePath;
 
-              if (!certPath || !fs.existsSync(certPath) || fs.statSync(certPath).size === 0) {
-                console.error("::error::Missing iOS distribution certificate file at " + certPath);
-                process.exit(1);
-              }
-              if (!profilePath || !fs.existsSync(profilePath) || fs.statSync(profilePath).size === 0) {
-                console.error("::error::Missing iOS provisioning profile file at " + profilePath);
-                process.exit(1);
-              }
-              if (typeof certPassword !== "string") {
-                console.error("::error::Missing distributionCertificate.password in credentials.json");
-                process.exit(1);
-              }
+                if (!certPath || !fs.existsSync(certPath) || fs.statSync(certPath).size === 0) {
+                  console.error("::error::Missing iOS distribution certificate file at " + certPath);
+                  process.exit(1);
+                }
+                if (!profilePath || !fs.existsSync(profilePath) || fs.statSync(profilePath).size === 0) {
+                  console.error("::error::Missing iOS provisioning profile file at " + profilePath);
+                  process.exit(1);
+                }
+                if (typeof certPassword !== "string") {
+                  console.error("::error::Missing distributionCertificate.password in credentials.json");
+                  process.exit(1);
+                }
 
-              let verify = cp.spawnSync(
-                "openssl",
-                ["pkcs12", "-in", certPath, "-noout", "-legacy", "-passin", "env:P12_PASS"],
-                { env: { ...process.env, P12_PASS: certPassword }, encoding: "utf8" }
-              );
-              if (verify.status !== 0 && /legacy|provider|unrecognized/i.test(verify.stderr || "")) {
-                verify = cp.spawnSync(
+                let verify = cp.spawnSync(
                   "openssl",
-                  ["pkcs12", "-in", certPath, "-noout", "-passin", "env:P12_PASS"],
+                  ["pkcs12", "-in", certPath, "-noout", "-legacy", "-passin", "env:P12_PASS"],
                   { env: { ...process.env, P12_PASS: certPassword }, encoding: "utf8" }
                 );
-              }
-              if (verify.status !== 0) {
-                console.error("::error::iOS .p12 certificate password validation failed: " + (verify.stderr || verify.stdout));
-                process.exit(1);
-              }
-              console.log("Verified iOS .p12 certificate and provisioning profile.");
-            '
+                if (verify.status !== 0 && /legacy|provider|unrecognized/i.test(verify.stderr || "")) {
+                  verify = cp.spawnSync(
+                    "openssl",
+                    ["pkcs12", "-in", certPath, "-noout", "-passin", "env:P12_PASS"],
+                    { env: { ...process.env, P12_PASS: certPassword }, encoding: "utf8" }
+                  );
+                }
+                if (verify.status !== 0) {
+                  console.error("::error::iOS .p12 certificate password validation failed: " + (verify.stderr || verify.stdout));
+                  process.exit(1);
+                }
+                console.log("Verified iOS .p12 certificate and provisioning profile.");
+              '
+            else
+              echo "Using EAS-managed remote iOS credentials for profile: $PROFILE"
+            fi
 
             if [ "$AUTO_SUBMIT" = "true" ] && [ ! -s docs/certificates/AuthKey_NC23V7MVKY.p8 ]; then
               echo "::error::Missing docs/certificates/AuthKey_NC23V7MVKY.p8 for TestFlight auto-submit. Set GitHub Secret ASC_API_KEY_P8 (or include it in CREDENTIALS_BUNDLE_BASE64)."
@@ -225,12 +229,21 @@ jobs:
       - name: Trigger EAS Build & TestFlight Submit
         env:
           PLATFORM: ${{ github.event.inputs.platform || 'ios' }}
-          PROFILE: ${{ github.event.inputs.profile || 'production:local' }}
+          PROFILE: ${{ github.event.inputs.profile || 'production' }}
           AUTO_SUBMIT: ${{ github.event_name == 'push' && 'true' || github.event.inputs.auto_submit }}
           WAIT_FOR_BUILD: ${{ github.event.inputs.wait_for_build || 'false' }}
           CLEAR_CACHE: ${{ github.event.inputs.clear_cache || 'false' }}
           WHAT_TO_TEST: ${{ github.event.inputs.what_to_test || '' }}
+          EAS_BUILD_NO_EXPO_GO_WARNING: 'true'
         run: |
+          if [ -s docs/certificates/AuthKey_NC23V7MVKY.p8 ]; then
+            export EXPO_ASC_API_KEY_PATH="$PWD/docs/certificates/AuthKey_NC23V7MVKY.p8"
+            export EXPO_ASC_KEY_ID="NC23V7MVKY"
+            export EXPO_ASC_ISSUER_ID="c15c422d-74e8-45cf-a653-289369d4dc50"
+            export EXPO_APPLE_TEAM_ID="W4CP4X476N"
+            export EXPO_APPLE_TEAM_TYPE="INDIVIDUAL"
+          fi
+
           ARGS=(--platform "$PLATFORM" --profile "$PROFILE" --non-interactive)
 
           if [ "$AUTO_SUBMIT" = "true" ]; then
