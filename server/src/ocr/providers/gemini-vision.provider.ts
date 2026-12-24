@@ -115,6 +115,55 @@ Respond ONLY with valid JSON conforming to this schema:
   ]
 }`;
 
+export const INVENTORY_COUNT_PROMPT = `You are an expert F&B (Food & Beverage) Inventory Intelligence AI agent specialized in inventory count sheets, physical stocktakes, cellar/bar lists, and article master catalogs (Inventur, Bestandsaufnahme, Zählprotokoll, Artikelstamm, Inventarliste, Stocktake, Stock Count).
+Your goal is to extract EVERY individual inventory article row with exact article numbers, descriptions, categories, custom units/bottle sizes, counted stock quantities, unit prices, and line totals.
+
+Document Context: Inventory Count / Stocktake / Article Catalog
+- German / Swiss: 'Inventur', 'Bestandsaufnahme', 'Artikelnummer', 'Bezeichnung', 'Jahrgang', 'Abfüllung', 'Abfuellung', 'Artikelkategorie', 'Warengruppe', 'EP', 'Einzelpreis', 'Zwischenbestand', 'Ist-Bestand', 'Bestand', 'Menge', 'Total', 'CHF', 'EUR'
+- English: 'Inventory Count', 'Stocktake', 'SKU', 'Article No', 'Description', 'Category', 'Unit', 'Pack Size', 'Counted Qty', 'Stock', 'Unit Price', 'Total'
+
+Extraction Guidelines:
+1. Extract EVERY item row from the table. Do NOT skip rows or merge rows.
+2. Preserve exact articleNumber / SKU codes (e.g. '310722', 'DRK-001').
+3. Combine product name and vintage/variant cleanly in description if vintage is in its own column (e.g. 'Heida Les Ruinettes (2023)').
+4. Extract exact category / Warengruppe / Artikelkategorie (e.g. 'Weissweine', 'Roséweine', 'Rotweine', 'Molkerei & Eier').
+5. IMPORTANT - CUSTOM UNITS: Preserve the EXACT unit or packaging/bottle size printed on the sheet (e.g. '75cl', '37.5cl', '50cl', '1L', 'kg', 'g', 'pcs', 'Kiste', 'Fass', 'bottle'). Do NOT force-convert '75cl' to 'pcs'.
+6. Extract counted stock quantity ('Zwischenbestand', 'Ist-Bestand', 'Menge', 'Qty'), preserving decimals (e.g. 11.35, 39.1) and 0 if zero.
+7. Extract unitPrice ('EP' / 'Einzelpreis') and totalPrice ('Total'). Parse European comma decimals (12,50 -> 12.50) and Swiss apostrophe thousands separators (1'250.00 -> 1250.00).
+8. Detect document currency ('CHF', 'EUR', 'USD', etc.) and report it in metadata.currency. Default amountBasis to 'net' unless the sheet explicitly states prices are gross/Brutto/inkl. MwSt.
+9. Extract header title / store / sheet name into metadata.supplierName and report date into metadata.date.
+
+Respond ONLY with valid JSON conforming to this schema:
+{
+  "metadata": {
+    "documentNumber": "Inventory Sheet ID or Filename Code",
+    "date": "YYYY-MM-DD",
+    "supplierName": "Inventory Sheet Title or Location",
+    "currency": "CHF",
+    "amountBasis": "net",
+    "vatRate": 0,
+    "netAmount": 0.0,
+    "taxAmount": 0.0,
+    "totalAmount": 0.0
+  },
+  "lineItems": [
+    {
+      "lineNumber": 1,
+      "articleNumber": "310722",
+      "description": "Heida 'Les Ruinettes' (2023)",
+      "category": "Weissweine",
+      "rawText": "310722 Heida Les Ruinettes 2023 75cl Weissweine 22.00 6 132.00",
+      "quantity": 6,
+      "unit": "75cl",
+      "unitPrice": 22.0,
+      "totalPrice": 132.0,
+      "amountBasis": "net",
+      "vatRate": 0,
+      "confidence": 0.98
+    }
+  ]
+}`;
+
 @Injectable()
 export class GeminiVisionProvider implements IOcrProvider {
   readonly providerId: OcrProviderType = 'gemini_vision';
@@ -194,11 +243,18 @@ export class GeminiVisionProvider implements IOcrProvider {
       const base64Data = content.toString('base64');
       const validMimeType = this.sanitizeMimeType(mimeType);
 
+      const isInventoryDoc =
+        options?.documentType === 'inventory_count' ||
+        options?.documentType === 'inventory_catalog';
       const isGoodsReceipt =
         options?.documentType === 'goods_receipt' ||
         options?.documentType === 'supplier_invoice';
 
-      const systemPrompt = isGoodsReceipt ? GOODS_RECEIPT_PROMPT : ORDER_INVOICE_PROMPT;
+      const systemPrompt = isInventoryDoc
+        ? INVENTORY_COUNT_PROMPT
+        : isGoodsReceipt
+        ? GOODS_RECEIPT_PROMPT
+        : ORDER_INVOICE_PROMPT;
 
       let endpoint: string;
       const headers: Record<string, string> = {
@@ -334,12 +390,22 @@ export class GeminiVisionProvider implements IOcrProvider {
         taxAmount: typeof parsed.metadata?.taxAmount === 'number' ? parsed.metadata.taxAmount : undefined,
         grossTotal: typeof parsed.metadata?.totalAmount === 'number' ? parsed.metadata.totalAmount : undefined,
         lineItemsSum: rawLineSum > 0 ? rawLineSum : undefined,
-        defaultVatRatePct: typeof parsed.metadata?.vatRate === 'number' ? parsed.metadata.vatRate : 7,
+        defaultVatRatePct:
+          typeof parsed.metadata?.vatRate === 'number'
+            ? parsed.metadata.vatRate
+            : isInventoryDoc
+            ? 0
+            : 7,
       });
 
       const lineItems: RawOcrLineItem[] = rawItems.map((item: any, idx: number) => {
         const rawTextStr = item.rawText || item.description || `Item ${idx + 1}`;
-        const rawQty = typeof item.quantity === 'number' && item.quantity > 0 ? item.quantity : 1;
+        const rawQty =
+          typeof item.quantity === 'number' && (isInventoryDoc ? item.quantity >= 0 : item.quantity > 0)
+            ? item.quantity
+            : isInventoryDoc
+            ? 0
+            : 1;
 
         const explicitWeightBasis =
           item.weightBasis === 'net' || item.weightBasis === 'gross'
@@ -390,12 +456,13 @@ export class GeminiVisionProvider implements IOcrProvider {
           }
         }
 
-        const effectiveUnitPrice = isGoodsReceipt
+        const useNetPricing = isGoodsReceipt || isInventoryDoc;
+        const effectiveUnitPrice = useNetPricing
           ? netUnitPrice
           : typeof item.unitPrice === 'number'
           ? item.unitPrice
           : netUnitPrice;
-        const effectiveTotalPrice = isGoodsReceipt
+        const effectiveTotalPrice = useNetPricing
           ? netTotalPrice
           : typeof item.totalPrice === 'number'
           ? item.totalPrice
@@ -405,9 +472,25 @@ export class GeminiVisionProvider implements IOcrProvider {
           lineNumber: typeof item.lineNumber === 'number' ? item.lineNumber : idx + 1,
           rawText: rawTextStr,
           description: item.description || item.rawText || `Item ${idx + 1}`,
-          articleNumber: item.articleNumber || undefined,
+          articleNumber:
+            item.articleNumber !== undefined &&
+            item.articleNumber !== null &&
+            String(item.articleNumber).trim() !== ''
+              ? String(item.articleNumber).trim()
+              : undefined,
+          category:
+            item.category !== undefined &&
+            item.category !== null &&
+            String(item.category).trim() !== ''
+              ? String(item.category).trim()
+              : undefined,
           quantity: netQuantity,
-          unit: item.unit || undefined,
+          unit:
+            item.unit !== undefined &&
+            item.unit !== null &&
+            String(item.unit).trim() !== ''
+              ? String(item.unit).trim()
+              : undefined,
           unitPrice: effectiveUnitPrice,
           totalPrice: effectiveTotalPrice,
           amountBasis: itemBasis,

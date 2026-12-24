@@ -3,6 +3,7 @@ import { DesktopAccessNotice } from '@/components/ui/desktop-access-notice';
 import { VectorIcon } from '@/components/ui/icons';
 import { Colors, Radius, Shadows, Spacing } from '@/constants/theme';
 import { useI18n } from '@/i18n/I18nContext';
+import { customUnitService, DEFAULT_UNITS } from '@/services/customUnitService';
 import { inventoryService } from '@/services/inventoryService';
 import { UpperGroup, upperGroupService } from '@/services/upperGroupService';
 import { InventoryItem } from '@/types/inventory';
@@ -26,8 +27,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const UNITS = ['kg', 'g', 'L', 'ml', 'pcs', 'bottle', 'can', 'pack'] as const;
-
 interface AddEditInventoryModalProps {
   visible: boolean;
   onClose: () => void;
@@ -43,21 +42,26 @@ export function AddEditInventoryModal({
 }: AddEditInventoryModalProps) {
   const insets = useSafeAreaInsets();
   const { t, language, formatCurrency } = useI18n();
+  const isDe = language === 'de';
   const isEdit = !!initialItem;
 
   const [sku, setSku] = useState('');
   const [name, setName] = useState('');
   const [category, setCategory] = useState('');
-  const [unit, setUnit] = useState<string>('kg');
-  const [targetStock, setTargetStock] = useState('20');
-  const [safetyStock, setSafetyStock] = useState('5');
-  const [costPerUnit, setCostPerUnit] = useState('2.50');
+  const [unit, setUnit] = useState<string>('pcs');
+  const [availableUnits, setAvailableUnits] = useState<string[]>([...DEFAULT_UNITS]);
+  const [showNewUnitForm, setShowNewUnitForm] = useState(false);
+  const [newUnitName, setNewUnitName] = useState('');
+  const [unitManuallySelected, setUnitManuallySelected] = useState(false);
+  const [targetStock, setTargetStock] = useState('0');
+  const [safetyStock, setSafetyStock] = useState('0');
+  const [costPerUnit, setCostPerUnit] = useState('0');
   const [costInputBasis, setCostInputBasis] = useState<AmountBasis>('net');
   const [costVatRate, setCostVatRate] = useState<number>(7);
   const [storageArea, setStorageArea] = useState('');
-  const [shelfLifeDays, setShelfLifeDays] = useState('14');
+  const [shelfLifeDays, setShelfLifeDays] = useState('0');
   const [barcode, setBarcode] = useState('');
-  const [initialStock, setInitialStock] = useState('10');
+  const [initialStock, setInitialStock] = useState('0');
   const [stockInputBasis, setStockInputBasis] = useState<WeightBasis>('net');
   const [tareWeight, setTareWeight] = useState('0');
 
@@ -69,6 +73,26 @@ export function AddEditInventoryModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const syncUnits = (units: string[]) => {
+      if (!mounted) return;
+      if (initialItem?.unit && !units.some((u) => u.toLowerCase() === initialItem.unit.toLowerCase())) {
+        setAvailableUnits([...units, initialItem.unit]);
+      } else {
+        setAvailableUnits(units);
+      }
+    };
+    customUnitService.getAllUnits().then(syncUnits);
+    const unsubscribeUnits = customUnitService.subscribe(() => {
+      customUnitService.getAllUnits().then(syncUnits);
+    });
+    return () => {
+      mounted = false;
+      unsubscribeUnits();
+    };
+  }, [visible, initialItem]);
 
   useEffect(() => {
     let mounted = true;
@@ -98,28 +122,36 @@ export function AddEditInventoryModal({
       setSku(initialItem.sku || '');
       setName(initialItem.name || '');
       setCategory(initialItem.category || '');
-      setUnit(initialItem.unit || 'kg');
-      setTargetStock(String(initialItem.targetStock ?? 20));
-      setSafetyStock(String(initialItem.safetyStock ?? 5));
-      setCostPerUnit(String(initialItem.costPerUnit ?? 2.5));
+      setUnit(initialItem.unit || 'pcs');
+      setTargetStock(String(initialItem.targetStock ?? 0));
+      setSafetyStock(String(initialItem.safetyStock ?? 0));
+      setCostPerUnit(String(initialItem.costPerUnit ?? 0));
       setStorageArea(initialItem.storageArea || '');
-      setShelfLifeDays(String(initialItem.shelfLifeDays ?? 14));
+      setShelfLifeDays(String(initialItem.shelfLifeDays ?? 0));
       setBarcode(initialItem.barcode || '');
       setInitialStock(String(initialItem.physicalStock ?? 0));
+      setTareWeight('0');
+      setUnitManuallySelected(true);
     } else {
       setSku(`ART-${Math.floor(1000 + Math.random() * 9000)}`);
       setName('');
-      setUnit('bottle');
-      setTargetStock('24');
-      setSafetyStock('6');
-      setCostPerUnit('1.50');
+      setUnit('pcs');
+      setTargetStock('0');
+      setSafetyStock('0');
+      setCostPerUnit('0');
       setStorageArea('');
-      setShelfLifeDays('30');
+      setShelfLifeDays('0');
       setBarcode('');
-      setInitialStock('12');
+      setInitialStock('0');
+      setTareWeight('0');
+      setCostInputBasis('net');
+      setStockInputBasis('net');
+      setUnitManuallySelected(false);
     }
     setShowNewGroupForm(false);
     setNewGroupName('');
+    setShowNewUnitForm(false);
+    setNewUnitName('');
     setErrorMessage(null);
   }, [initialItem, visible]);
 
@@ -129,12 +161,22 @@ export function AddEditInventoryModal({
     const created = await upperGroupService.addCustomGroup(
       trimmed,
       newGroupType,
-      newGroupType === 'drinks' ? 'Coffee' : 'Box'
+      newGroupType === 'drinks' ? 'bottle' : 'kg'
     );
     const label = upperGroupService.getGroupLabel(created, language);
     setCategory(label);
     setNewGroupName('');
     setShowNewGroupForm(false);
+  };
+
+  const handleCreateCustomUnit = async () => {
+    const trimmed = newUnitName.trim();
+    if (!trimmed) return;
+    const createdUnit = await customUnitService.addCustomUnit(trimmed);
+    setUnit(createdUnit);
+    setUnitManuallySelected(true);
+    setNewUnitName('');
+    setShowNewUnitForm(false);
   };
 
   const handleSave = async () => {
@@ -147,18 +189,20 @@ export function AddEditInventoryModal({
       return;
     }
 
-    const targetNum = parseFloat(targetStock.replace(',', '.')) || 0;
-    const safetyNum = parseFloat(safetyStock.replace(',', '.')) || 0;
-    const rawCostNum = parseFloat(costPerUnit.replace(',', '.')) || 0;
+    const targetNum = Math.max(0, parseFloat(targetStock.replace(',', '.')) || 0);
+    const safetyNum = Math.max(0, parseFloat(safetyStock.replace(',', '.')) || 0);
+    const rawCostNum = Math.max(0, parseFloat(costPerUnit.replace(',', '.')) || 0);
     const netCostCalc = calculateNetAmount(rawCostNum, costInputBasis, costVatRate);
     const costNum = netCostCalc.netAmount;
-    const rawInitStockNum = parseFloat(initialStock.replace(',', '.')) || 0;
-    const tareNum = parseFloat(tareWeight.replace(',', '.')) || 0;
+    const rawInitStockNum = Math.max(0, parseFloat(initialStock.replace(',', '.')) || 0);
+    const tareNum = Math.max(0, parseFloat(tareWeight.replace(',', '.')) || 0);
     const netStockCalc = calculateNetQuantity(rawInitStockNum, stockInputBasis, tareNum);
-    const shelfNum = parseInt(shelfLifeDays, 10) || 14;
+    const parsedShelf = parseInt(shelfLifeDays, 10);
+    const shelfNum = !isNaN(parsedShelf) && parsedShelf > 0 ? parsedShelf : undefined;
     const selectedCategory =
       category.trim() ||
       (upperGroups[0] ? upperGroupService.getGroupLabel(upperGroups[0], language) : 'General');
+    const selectedUnit = unit.trim() || 'pcs';
 
     try {
       setSubmitting(true);
@@ -168,7 +212,7 @@ export function AddEditInventoryModal({
         const payload: Partial<InventoryItem> = {
           name: name.trim(),
           category: selectedCategory,
-          unit: unit as any,
+          unit: selectedUnit,
           targetStock: targetNum,
           safetyStock: safetyNum,
           costPerUnit: costNum,
@@ -187,7 +231,7 @@ export function AddEditInventoryModal({
           sku: sku.trim().toUpperCase(),
           name: name.trim(),
           category: selectedCategory,
-          unit: unit as any,
+          unit: selectedUnit,
           targetStock: targetNum,
           safetyStock: safetyNum,
           costPerUnit: costNum,
@@ -243,8 +287,10 @@ export function AddEditInventoryModal({
 
           {/* Form Scroll */}
           <ScrollView
+            style={styles.formScroll}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}
+            contentInsetAdjustmentBehavior="never"
             keyboardShouldPersistTaps="handled"
           >
             {/* Desktop / PC Access Notice */}
@@ -279,7 +325,6 @@ export function AddEditInventoryModal({
                     <Pressable
                       onPress={() => {
                         setNewGroupType('drinks');
-                        setUnit('bottle');
                       }}
                       style={[
                         styles.typeToggleChip,
@@ -308,7 +353,6 @@ export function AddEditInventoryModal({
                     <Pressable
                       onPress={() => {
                         setNewGroupType('food');
-                        setUnit('kg');
                       }}
                       style={[
                         styles.typeToggleChip,
@@ -372,7 +416,7 @@ export function AddEditInventoryModal({
                       key={group.id}
                       onPress={() => {
                         setCategory(groupLabel);
-                        if (isDrinkGroup && !isEdit && (unit === 'kg' || unit === 'g')) {
+                        if (!unitManuallySelected && !isEdit && isDrinkGroup && (unit === 'kg' || unit === 'g')) {
                           setUnit('bottle');
                         }
                       }}
@@ -421,20 +465,72 @@ export function AddEditInventoryModal({
               </View>
             </View>
 
-            {/* Unit Selector */}
+            {/* Unit Selector (Built-in + Custom Units) */}
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>{t('inventory.unitSelect')} *</Text>
+              <View style={styles.labelWithActionRow}>
+                <Text style={styles.label}>{t('inventory.unitSelect')} *</Text>
+                <Pressable
+                  onPress={() => setShowNewUnitForm((prev) => !prev)}
+                  style={styles.addGroupInlineBtn}
+                >
+                  <VectorIcon
+                    name={showNewUnitForm ? 'X' : 'Plus'}
+                    size={13}
+                    color={Colors.brand.primary}
+                  />
+                  <Text style={styles.addGroupInlineText}>
+                    {isDe ? 'Eigene Einheit' : 'Custom Unit'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {showNewUnitForm && (
+                <View style={styles.newGroupCard}>
+                  <Text style={styles.newGroupCardTitle}>
+                    {isDe ? 'Eigene Maßeinheit definieren' : 'Define Custom Unit of Measure'}
+                  </Text>
+                  <Text style={styles.newGroupCardSub}>
+                    {isDe
+                      ? 'z. B. 75cl, 37.5cl, Kiste, Fass, Flasche, Bund, Portion'
+                      : 'e.g. 75cl, 37.5cl, crate, keg, bunch, portion'}
+                  </Text>
+                  <View style={styles.newGroupInputRow}>
+                    <TextInput
+                      value={newUnitName}
+                      onChangeText={setNewUnitName}
+                      placeholder={isDe ? 'z. B. 75cl, Kiste, Bund...' : 'e.g. 75cl, crate, bunch...'}
+                      placeholderTextColor={Colors.neutral.textTertiary}
+                      autoCapitalize="none"
+                      returnKeyType="done"
+                      onSubmitEditing={handleCreateCustomUnit}
+                      style={[styles.input, { flex: 1 }]}
+                    />
+                    <Pressable
+                      onPress={handleCreateCustomUnit}
+                      style={styles.createGroupConfirmBtn}
+                    >
+                      <Text style={styles.createGroupConfirmText}>
+                        {isDe ? 'Übernehmen' : 'Add'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.unitChipsRow}
               >
-                {UNITS.map((u) => {
+                {availableUnits.map((u) => {
                   const active = unit === u;
                   return (
                     <Pressable
                       key={u}
-                      onPress={() => setUnit(u)}
+                      onPress={() => {
+                        setUnit(u);
+                        setUnitManuallySelected(true);
+                      }}
                       style={[styles.unitChip, active && styles.unitChipActive]}
                     >
                       <Text style={[styles.unitChipText, active && styles.unitChipTextActive]}>
@@ -443,6 +539,15 @@ export function AddEditInventoryModal({
                     </Pressable>
                   );
                 })}
+                <Pressable
+                  onPress={() => setShowNewUnitForm(true)}
+                  style={styles.addUnitChip}
+                >
+                  <VectorIcon name="Plus" size={12} color={Colors.brand.dark} />
+                  <Text style={styles.addUnitChipText}>
+                    {isDe ? 'Eigene' : 'Custom'}
+                  </Text>
+                </Pressable>
               </ScrollView>
             </View>
 
@@ -454,7 +559,7 @@ export function AddEditInventoryModal({
                   value={targetStock}
                   onChangeText={setTargetStock}
                   keyboardType="numeric"
-                  placeholder="20"
+                  placeholder="0"
                   placeholderTextColor={Colors.neutral.textTertiary}
                   style={styles.input}
                 />
@@ -466,7 +571,7 @@ export function AddEditInventoryModal({
                   value={safetyStock}
                   onChangeText={setSafetyStock}
                   keyboardType="numeric"
-                  placeholder="5"
+                  placeholder="0"
                   placeholderTextColor={Colors.neutral.textTertiary}
                   style={styles.input}
                 />
@@ -483,7 +588,7 @@ export function AddEditInventoryModal({
                   value={costPerUnit}
                   onChangeText={setCostPerUnit}
                   keyboardType="decimal-pad"
-                  placeholder="2.50"
+                  placeholder="0"
                   placeholderTextColor={Colors.neutral.textTertiary}
                   style={styles.input}
                 />
@@ -498,7 +603,7 @@ export function AddEditInventoryModal({
                     value={initialStock}
                     onChangeText={setInitialStock}
                     keyboardType="decimal-pad"
-                    placeholder="10"
+                    placeholder="0"
                     placeholderTextColor={Colors.neutral.textTertiary}
                     style={styles.input}
                   />
@@ -632,7 +737,7 @@ export function AddEditInventoryModal({
                         value={tareWeight}
                         onChangeText={setTareWeight}
                         keyboardType="decimal-pad"
-                        placeholder="0.5"
+                        placeholder="0"
                         placeholderTextColor={Colors.neutral.textTertiary}
                         style={styles.tareMiniInput}
                       />
@@ -656,7 +761,9 @@ export function AddEditInventoryModal({
             {/* Storage Area & Shelf Life */}
             <View style={styles.formRow}>
               <View style={[styles.formCol, { flex: 1 }]}>
-                <Text style={styles.label}>{t('inventory.storageArea')}</Text>
+                <Text style={styles.label} numberOfLines={1}>
+                  {t('inventory.storageArea')}
+                </Text>
                 <TextInput
                   value={storageArea}
                   onChangeText={setStorageArea}
@@ -667,12 +774,14 @@ export function AddEditInventoryModal({
               </View>
 
               <View style={[styles.formCol, { flex: 1 }]}>
-                <Text style={styles.label}>{t('itemModal.bbdSection')}</Text>
+                <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                  {isDe ? 'MHD (Tage)' : 'Shelf Life (Days)'}
+                </Text>
                 <TextInput
                   value={shelfLifeDays}
                   onChangeText={setShelfLifeDays}
                   keyboardType="numeric"
-                  placeholder="14"
+                  placeholder="0"
                   placeholderTextColor={Colors.neutral.textTertiary}
                   style={styles.input}
                 />
@@ -737,6 +846,7 @@ const styles = StyleSheet.create({
     maxHeight: '92%',
     paddingHorizontal: Spacing.lg,
     paddingTop: Spacing.lg,
+    overflow: 'hidden',
     ...Shadows.modal,
   },
   header: {
@@ -776,11 +886,15 @@ const styles = StyleSheet.create({
     padding: Spacing.sm,
     borderRadius: Radius.md,
     marginTop: Spacing.sm,
+    marginBottom: Spacing.xs,
   },
   errorText: {
     fontSize: 13,
     color: Colors.critical.dark,
     flex: 1,
+  },
+  formScroll: {
+    flexShrink: 1,
   },
   scrollContent: {
     paddingVertical: Spacing.md,
@@ -935,12 +1049,30 @@ const styles = StyleSheet.create({
     color: Colors.brand.dark,
     fontWeight: '700',
   },
+  addUnitChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: Colors.brand.primary,
+    backgroundColor: Colors.brand.subtle,
+  },
+  addUnitChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.brand.dark,
+  },
   actionsRow: {
     flexDirection: 'row',
     gap: Spacing.sm,
     paddingTop: Spacing.md,
     borderTopWidth: 1,
     borderTopColor: Colors.neutral.borderLight,
+    backgroundColor: Colors.neutral.surface,
   },
   netGrossPanel: {
     backgroundColor: '#f0fdf4',

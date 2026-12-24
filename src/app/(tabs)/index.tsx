@@ -14,11 +14,12 @@ import { useAuth } from '@/context/AuthContext';
 import { useI18n } from '@/i18n/I18nContext';
 import { analyticsService } from '@/services/analyticsService';
 import { expirationService } from '@/services/expirationService';
+import { setActiveStoreId } from '@/services/apiClient';
 import { inventoryService } from '@/services/inventoryService';
 import { notificationService, localizeNotification } from '@/services/notificationService';
 import { procurementService } from '@/services/procurementService';
 import { DashboardExpiryItem, DashboardKpi, StockHealthSegment } from '@/types/inventory';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -370,11 +371,20 @@ export default function DashboardScreen() {
     } finally {
       setLoading(false);
     }
-  }, [formatCurrency, hasNoStore, language, t]);
+  }, [formatCurrency, hasNoStore, language, t, user?.storeId]);
 
   useEffect(() => {
+    if (user?.storeId && !user.storeId.startsWith('store-mock-')) {
+      setActiveStoreId(user.storeId);
+    }
     loadData();
-  }, [loadData]);
+  }, [loadData, user?.storeId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [loadData]),
+  );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);

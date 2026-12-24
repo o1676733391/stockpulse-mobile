@@ -1,5 +1,6 @@
 import { CountSchedule, CountSummaryItem, StockCountItem } from '@/types/inventory';
 import { apiClient, logDebugFallback } from './apiClient';
+import { inventoryService } from './inventoryService';
 
 export interface StockCountSessionData {
   id: string;
@@ -98,14 +99,11 @@ export class RealStockCountService implements IStockCountService {
           ? countItemsRes.data
           : [];
       } catch {
-        const res = await apiClient.get<any>('/inventory');
-        rawList = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.items)
-          ? res.items
-          : Array.isArray(res?.data)
-          ? res.data
-          : [];
+        // Fallback to inventoryService below
+      }
+
+      if (rawList.length === 0) {
+        rawList = await inventoryService.getItems();
       }
 
       const items = rawList.map((item: any) => ({

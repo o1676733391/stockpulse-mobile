@@ -144,15 +144,23 @@ export class OcrRepository implements IOcrRepository {
       const items = this.mockItems.get(id) || [];
       return {
         ...this.mapDocumentRow(doc),
+        metadata: doc.raw_provider_response?.metadata,
         extractedLines: items.map((item) => ({
           id: item.id,
           lineNumber: item.line_number,
           rawText: item.raw_text,
           description: item.description,
           articleNumber: item.article_number,
+          category: item.category,
           quantity: item.quantity,
+          unit: item.unit,
           unitPrice: item.unit_price,
           totalPrice: item.total_price,
+          amountBasis: item.amount_basis,
+          vatRate: item.vat_rate,
+          netUnitPrice: item.net_unit_price,
+          weightBasis: item.weight_basis,
+          tareWeight: item.tare_weight,
           confidence: item.confidence,
           matchedRecipeId: item.matched_recipe_id,
           matchedRecipeName: item.recipes?.name,
@@ -229,19 +237,33 @@ export class OcrRepository implements IOcrRepository {
 
     const user = doc.users as any;
     const baseDto = this.mapDocumentRow(doc, user?.name);
+    const rawLineExtras = Array.isArray(doc.raw_provider_response?.lineExtras)
+      ? doc.raw_provider_response.lineExtras
+      : [];
+    const extrasByLineNumber = new Map<number, any>(
+      rawLineExtras.map((ex: any) => [Number(ex.lineNumber), ex]),
+    );
 
     const extractedLines: OcrItemResponseDto[] = (items || []).map((item: any) => {
       const recipe = item.recipes;
       const confidence = Number(item.confidence || 0);
+      const extra = extrasByLineNumber.get(Number(item.line_number));
       return {
         id: item.id,
         lineNumber: item.line_number,
         rawText: item.raw_text,
         description: item.description,
         articleNumber: item.article_number,
+        category: extra?.category || undefined,
         quantity: Number(item.quantity),
-        unitPrice: item.unit_price ? Number(item.unit_price) : undefined,
-        totalPrice: item.total_price ? Number(item.total_price) : undefined,
+        unit: extra?.unit || undefined,
+        unitPrice: item.unit_price !== null && item.unit_price !== undefined ? Number(item.unit_price) : undefined,
+        totalPrice: item.total_price !== null && item.total_price !== undefined ? Number(item.total_price) : undefined,
+        amountBasis: extra?.amountBasis || undefined,
+        vatRate: extra?.vatRate !== undefined ? Number(extra.vatRate) : undefined,
+        netUnitPrice: extra?.netUnitPrice !== undefined ? Number(extra.netUnitPrice) : undefined,
+        weightBasis: extra?.weightBasis || undefined,
+        tareWeight: extra?.tareWeight !== undefined ? Number(extra.tareWeight) : undefined,
         confidence,
         matchedRecipeId: item.matched_recipe_id,
         matchedRecipeName: recipe?.name,
@@ -469,6 +491,11 @@ export class OcrRepository implements IOcrRepository {
       if (doc) {
         doc.status = 'review_pending';
         doc.overall_confidence = result.overallConfidence;
+        doc.raw_provider_response = {
+          metadata: result.metadata,
+          providerId: result.providerId,
+          processingDurationMs: result.processingDurationMs,
+        };
         this.mockDocs.set(documentId, doc);
       }
       const items = result.lineItems.map((l) => ({
@@ -477,9 +504,16 @@ export class OcrRepository implements IOcrRepository {
         raw_text: l.rawText,
         description: l.description,
         article_number: l.articleNumber || null,
+        category: l.category || undefined,
         quantity: l.quantity,
-        unit_price: l.unitPrice || null,
-        total_price: l.totalPrice || null,
+        unit: l.unit || undefined,
+        unit_price: l.unitPrice !== undefined ? l.unitPrice : null,
+        total_price: l.totalPrice !== undefined ? l.totalPrice : null,
+        amount_basis: l.amountBasis || undefined,
+        vat_rate: l.vatRate,
+        net_unit_price: l.netUnitPrice,
+        weight_basis: l.weightBasis,
+        tare_weight: l.tareWeight,
         confidence: l.confidence,
         matched_recipe_id: (l as any).matchedRecipeId || null,
         match_status: (l as any).matchedRecipeId ? 'AUTOMATIC' : 'UNMATCHED',
@@ -500,6 +534,16 @@ export class OcrRepository implements IOcrRepository {
           metadata: result.metadata,
           providerId: result.providerId,
           processingDurationMs: result.processingDurationMs,
+          lineExtras: result.lineItems.map((l) => ({
+            lineNumber: l.lineNumber,
+            unit: l.unit,
+            category: l.category,
+            amountBasis: l.amountBasis,
+            vatRate: l.vatRate,
+            netUnitPrice: l.netUnitPrice,
+            weightBasis: l.weightBasis,
+            tareWeight: l.tareWeight,
+          })),
         },
         processed_at: now,
         updated_at: now,

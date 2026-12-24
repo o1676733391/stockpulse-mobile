@@ -7,6 +7,8 @@ import {
   calculateNetQuantity,
   detectAmountBasis,
 } from '@/utils/netGrossCalculator';
+import { apiClient } from './apiClient';
+import { customUnitService } from './customUnitService';
 import { deliveryNoteService } from './deliveryNoteService';
 import { inventoryService } from './inventoryService';
 import { invoiceService } from './invoiceService';
@@ -14,12 +16,24 @@ import { upperGroupService } from './upperGroupService';
 import { i18n } from '@/i18n/manager';
 
 export type RecognizedDocumentCategory =
+  | 'inventory_count'
   | 'supplier_invoice'
   | 'delivery_note'
   | 'pos_receipt'
   | 'inventory_catalog'
   | 'food_loss'
   | 'kitchen_void';
+
+export type DocumentSourceContext =
+  | 'inventory'
+  | 'stock_count'
+  | 'invoices'
+  | 'delivery_notes'
+  | 'scan';
+
+export interface DocumentRecognitionOptions {
+  sourceContext?: DocumentSourceContext;
+}
 
 export type DocumentFormat = 'pdf' | 'xlsx' | 'xls' | 'csv' | 'image' | 'unknown';
 
@@ -70,6 +84,8 @@ export interface DocumentRecognitionResult {
   // Inventory/UpperGroup specific
   detectedUpperGroups?: string[];
   rawTextPreview?: string;
+  /** True when previewItems came from real file content (OCR or CSV parsing) rather than template previews */
+  extractedFromContent?: boolean;
 }
 
 export interface AutoAssignmentExecutionResult {
@@ -99,114 +115,91 @@ export function detectDocumentFormat(fileName: string, mimeType?: string): Docum
   return 'unknown';
 }
 
-/**
- * Classifies the document type and extracts business information.
- */
-export function classifyAndParseDocument(file: {
-  name: string;
-  uri: string;
-  mimeType?: string;
-  size?: number;
-}): DocumentRecognitionResult {
+function buildResultForCategory(
+  file: { name: string; uri: string; mimeType?: string; size?: number },
+  category: RecognizedDocumentCategory,
+  confidence: number,
+  existingDocId?: string,
+): DocumentRecognitionResult {
   const fileName = file.name || 'Dokument.pdf';
   const format = detectDocumentFormat(fileName, file.mimeType);
-  const lowerName = fileName.toLowerCase();
   const currentLang = i18n ? i18n.getLanguage() : 'de';
   const isDe = currentLang === 'de';
+  const docId = existingDocId || `DOC-${Date.now().toString(36).toUpperCase()}`;
 
-  // 1. Classification Heuristics
-  let category: RecognizedDocumentCategory = 'supplier_invoice';
-  let confidence = 0.95;
+  if (category === 'inventory_count') {
+    const previewItems: DocumentLineItemPreview[] = [
+      { id: 'cnt-1', name: 'Espresso Bohnen Arabica 100%', sku: 'DRK-ESP-01', category: 'Kaffee, Tee & Heißgetränke', quantity: 18, unit: 'kg', unitPrice: 18.5, totalPrice: 333.0, vatRate: 7 },
+      { id: 'cnt-2', name: 'Hafermilch Barista Edition 1L', sku: 'DRK-OAT-02', category: 'Alkoholfrei & Softdrinks', quantity: 42, unit: 'L', unitPrice: 1.65, totalPrice: 69.3, vatRate: 7 },
+      { id: 'cnt-3', name: 'Pilsner Fassbier 30L', sku: 'DRK-BEER-01', category: 'Bier, Wein & Sekt', quantity: 5, unit: 'L', unitPrice: 2.4, totalPrice: 12.0, vatRate: 19 },
+      { id: 'cnt-4', name: 'Riesling Trocken 0.75L Flasche', sku: 'DRK-WINE-01', category: 'Bier, Wein & Sekt', quantity: 28, unit: 'bottle', unitPrice: 6.8, totalPrice: 190.4, vatRate: 19 },
+      { id: 'cnt-5', name: 'Bio-Vollmilch 3.8% 1L', sku: 'MLK-001', category: 'Molkerei & Eier', quantity: 32, unit: 'L', unitPrice: 1.15, totalPrice: 36.8, vatRate: 7 },
+      { id: 'cnt-6', name: 'San Marzano Tomaten Dosen 2.5kg', sku: 'TOM-002', category: 'Trockenlager & Vorrat', quantity: 14, unit: 'can', unitPrice: 5.4, totalPrice: 75.6, vatRate: 7 },
+      { id: 'cnt-7', name: 'Mozzarella di Bufala 125g', sku: 'MOZ-003', category: 'Molkerei & Eier', quantity: 26, unit: 'pcs', unitPrice: 1.85, totalPrice: 48.1, vatRate: 7 },
+      { id: 'cnt-8', name: 'Rinderfilet Black Angus frisch', sku: 'BEEF-001', category: 'Fleisch & Geflügel', quantity: 9.5, unit: 'kg', unitPrice: 32.0, totalPrice: 304.0, vatRate: 7 },
+    ];
 
-  const isCatalog =
-    lowerName.includes('artikel') ||
-    lowerName.includes('inventar') ||
-    lowerName.includes('katalog') ||
-    lowerName.includes('preisliste') ||
-    lowerName.includes('zutaten') ||
-    lowerName.includes('drinks') ||
-    lowerName.includes('getränke') ||
-    lowerName.includes('getraenke') ||
-    lowerName.includes('catalog') ||
-    lowerName.includes('stock') ||
-    lowerName.includes('poq') ||
-    lowerName.includes('par_level');
+    const detectedUpperGroups = [
+      'Kaffee, Tee & Heißgetränke',
+      'Alkoholfrei & Softdrinks',
+      'Bier, Wein & Sekt',
+      'Molkerei & Eier',
+      'Trockenlager & Vorrat',
+      'Fleisch & Geflügel',
+    ];
 
-  const isDelivery =
-    lowerName.includes('lieferschein') ||
-    lowerName.includes('delivery') ||
-    lowerName.includes('dock') ||
-    lowerName.includes('ls_') ||
-    lowerName.includes('wareneingang');
+    const detectedBasis = detectAmountBasis({ rawText: fileName, defaultVatRatePct: 7 });
+    const rawTotal = previewItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
+    const totalCalc = calculateNetAmount(rawTotal, detectedBasis.basis, detectedBasis.vatRatePct);
 
-  const isPos =
-    lowerName.includes('z-bon') ||
-    lowerName.includes('zbon') ||
-    lowerName.includes('kassenbon') ||
-    lowerName.includes('kassenbeleg') ||
-    lowerName.includes('pos_') ||
-    lowerName.includes('tse') ||
-    lowerName.includes('tagesabschluss');
-
-  const isLoss =
-    lowerName.includes('verderb') ||
-    lowerName.includes('bruch') ||
-    lowerName.includes('abschreibung') ||
-    lowerName.includes('waste') ||
-    lowerName.includes('spoilage') ||
-    lowerName.includes('loss');
-
-  const isVoid =
-    lowerName.includes('storno') ||
-    lowerName.includes('void') ||
-    lowerName.includes('fehlbon');
-
-  if (isCatalog) {
-    category = 'inventory_catalog';
-    confidence = 0.98;
-  } else if (isDelivery) {
-    category = 'delivery_note';
-    confidence = 0.97;
-  } else if (isPos) {
-    category = 'pos_receipt';
-    confidence = 0.98;
-  } else if (isLoss) {
-    category = 'food_loss';
-    confidence = 0.96;
-  } else if (isVoid) {
-    category = 'kitchen_void';
-    confidence = 0.95;
-  } else {
-    // Default by format: Excel files default to inventory catalog if not explicitly invoice
-    if (format === 'xlsx' || format === 'xls' || format === 'csv') {
-      category = 'inventory_catalog';
-      confidence = 0.94;
-    } else {
-      category = 'supplier_invoice';
-      confidence = 0.96;
-    }
+    return {
+      id: docId,
+      fileName,
+      fileUri: file.uri,
+      fileSize: file.size,
+      mimeType: file.mimeType,
+      format,
+      category: 'inventory_count',
+      categoryLabel: isDe ? 'Inventurzählung / Bestandsaufnahme' : 'Inventory Count / Stocktake',
+      confidence,
+      targetRoute: '/inventory/overview',
+      targetBadgeLabel: isDe ? 'Inventur & Bestandsabgleich' : 'Inventory Count & Stock Sync',
+      targetDescription: isDe
+        ? 'Aktualisiert die gezählten Ist-Bestände (Netto) direkt im Inventar und legt fehlende Artikel automatisch an.'
+        : 'Updates counted physical stock levels (Net) directly in inventory and creates any missing articles.',
+      partnerName: isDe ? 'Inventur-Zählprotokoll' : 'Inventory Count Sheet',
+      documentNumber: `INV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+      documentDate: new Date().toISOString(),
+      currency: 'EUR',
+      amountBasis: detectedBasis.basis,
+      vatRate: detectedBasis.vatRatePct,
+      subtotal: totalCalc.netAmount,
+      taxAmount: totalCalc.taxAmount,
+      totalGross: totalCalc.grossAmount,
+      itemsCount: previewItems.length,
+      previewItems,
+      detectedUpperGroups,
+    };
   }
-
-  // 2. Build Extracted Data & Destination according to Category
-  const docId = `DOC-${Date.now().toString(36).toUpperCase()}`;
 
   if (category === 'inventory_catalog') {
     const previewItems: DocumentLineItemPreview[] = [
-      { id: 'cat-1', name: 'Espresso Bohnen Arabica 100%', sku: 'DRK-ESP-01', category: 'Getränke & Alkoholfrei', quantity: 24, unit: 'kg', unitPrice: 18.5, totalPrice: 444.0 },
-      { id: 'cat-2', name: 'Hafermilch Barista Edition 1L', sku: 'DRK-OAT-02', category: 'Getränke & Alkoholfrei', quantity: 60, unit: 'L', unitPrice: 1.65, totalPrice: 99.0 },
-      { id: 'cat-3', name: 'Pilsner Fassbier 30L KEG', sku: 'DRK-BEER-01', category: 'Bier, Wein & Sekt', quantity: 6, unit: 'KEG', unitPrice: 72.0, totalPrice: 432.0 },
+      { id: 'cat-1', name: 'Espresso Bohnen Arabica 100%', sku: 'DRK-ESP-01', category: 'Kaffee, Tee & Heißgetränke', quantity: 24, unit: 'kg', unitPrice: 18.5, totalPrice: 444.0 },
+      { id: 'cat-2', name: 'Hafermilch Barista Edition 1L', sku: 'DRK-OAT-02', category: 'Alkoholfrei & Softdrinks', quantity: 60, unit: 'L', unitPrice: 1.65, totalPrice: 99.0 },
+      { id: 'cat-3', name: 'Pilsner Fassbier 30L KEG', sku: 'DRK-BEER-01', category: 'Bier, Wein & Sekt', quantity: 6, unit: 'pack', unitPrice: 72.0, totalPrice: 432.0 },
       { id: 'cat-4', name: 'Riesling Trocken 0.75L Flasche', sku: 'DRK-WINE-01', category: 'Bier, Wein & Sekt', quantity: 36, unit: 'bottle', unitPrice: 6.8, totalPrice: 244.8 },
       { id: 'cat-5', name: 'Bio-Vollmilch 3.8% 1L', sku: 'MLK-001', category: 'Molkerei & Eier', quantity: 45, unit: 'L', unitPrice: 1.15, totalPrice: 51.75 },
       { id: 'cat-6', name: 'San Marzano Tomaten Dosen 2.5kg', sku: 'TOM-002', category: 'Trockenlager & Vorrat', quantity: 18, unit: 'can', unitPrice: 5.4, totalPrice: 97.2 },
       { id: 'cat-7', name: 'Mozzarella di Bufala Campana 125g', sku: 'MOZ-003', category: 'Molkerei & Eier', quantity: 40, unit: 'pcs', unitPrice: 1.85, totalPrice: 74.0 },
-      { id: 'cat-8', name: 'Rinderfilet Black Angus frisch', sku: 'BEEF-001', category: 'Frische Erzeugnisse', quantity: 12, unit: 'kg', unitPrice: 32.0, totalPrice: 384.0 },
+      { id: 'cat-8', name: 'Rinderfilet Black Angus frisch', sku: 'BEEF-001', category: 'Fleisch & Geflügel', quantity: 12, unit: 'kg', unitPrice: 32.0, totalPrice: 384.0 },
     ];
 
     const detectedUpperGroups = [
-      'Getränke & Alkoholfrei',
+      'Kaffee, Tee & Heißgetränke',
+      'Alkoholfrei & Softdrinks',
       'Bier, Wein & Sekt',
       'Molkerei & Eier',
-      'Frische Erzeugnisse',
+      'Fleisch & Geflügel',
       'Trockenlager & Vorrat',
     ];
 
@@ -229,7 +222,7 @@ export function classifyAndParseDocument(file: {
       targetDescription: isDe
         ? 'Wird automatisch mit Netto-Beträgen in Ihren Betriebsbestand importiert und erstellt fehlende Warengruppen.'
         : 'Will automatically import articles at Net amounts and create any missing upper groups.',
-      partnerName: isDe ? 'Betriebskatalog / Lieferantenpreisliste' : 'Store Catalog / Wholesaler Price List',
+      partnerName: isDe ? 'Betriebskatalog / Preisliste' : 'Store Catalog / Price List',
       documentNumber: `CAT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
       documentDate: new Date().toISOString(),
       currency: 'EUR',
@@ -246,10 +239,10 @@ export function classifyAndParseDocument(file: {
 
   if (category === 'delivery_note') {
     const previewItems: DocumentLineItemPreview[] = [
-      { id: 'dn-1', name: 'Frische Hähnchenbrustfilets', sku: 'CHK-001', category: 'Frische Erzeugnisse', quantity: 25, unit: 'kg', unitPrice: 6.8, totalPrice: 170.0, vatRate: 7 },
-      { id: 'dn-2', name: 'Rispentomaten Klasse 1', sku: 'TOM-001', category: 'Frische Erzeugnisse', quantity: 30, unit: 'kg', unitPrice: 2.1, totalPrice: 63.0, vatRate: 7 },
+      { id: 'dn-1', name: 'Frische Hähnchenbrustfilets', sku: 'CHK-001', category: 'Fleisch & Geflügel', quantity: 25, unit: 'kg', unitPrice: 6.8, totalPrice: 170.0, vatRate: 7 },
+      { id: 'dn-2', name: 'Rispentomaten Klasse 1', sku: 'TOM-001', category: 'Obst, Gemüse & Frische', quantity: 30, unit: 'kg', unitPrice: 2.1, totalPrice: 63.0, vatRate: 7 },
       { id: 'dn-3', name: 'Bio-Vollmilch 3.8%', sku: 'MLK-001', category: 'Molkerei & Eier', quantity: 40, unit: 'L', unitPrice: 1.15, totalPrice: 46.0, vatRate: 7 },
-      { id: 'dn-4', name: 'Mineralwasser Medium 0.75L Kiste (12 Fl.)', sku: 'DRK-WTR-01', category: 'Getränke & Alkoholfrei', quantity: 10, unit: 'crate', unitPrice: 9.5, totalPrice: 95.0, vatRate: 19 },
+      { id: 'dn-4', name: 'Mineralwasser Medium 0.75L Kiste (12 Fl.)', sku: 'DRK-WTR-01', category: 'Alkoholfrei & Softdrinks', quantity: 10, unit: 'pack', unitPrice: 9.5, totalPrice: 95.0, vatRate: 19 },
     ];
     const detectedBasis = detectAmountBasis({ rawText: fileName, defaultVatRatePct: 7 });
     const rawSum = previewItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
@@ -287,11 +280,11 @@ export function classifyAndParseDocument(file: {
 
   if (category === 'pos_receipt') {
     const previewItems: DocumentLineItemPreview[] = [
-      { id: 'pos-1', name: '2x Rumpsteak 250g Kräuterbutter', quantity: 2, unit: 'Portion', unitPrice: 28.5, totalPrice: 57.0 },
-      { id: 'pos-2', name: '3x hausgemachte Pasta Pesto Genovese', quantity: 3, unit: 'Portion', unitPrice: 14.5, totalPrice: 43.5 },
-      { id: 'pos-3', name: '4x Fassbier Pils 0.4L', quantity: 4, unit: 'Glas', unitPrice: 4.6, totalPrice: 18.4 },
-      { id: 'pos-4', name: '2x San Pellegrino 0.75L', quantity: 2, unit: 'Flasche', unitPrice: 6.9, totalPrice: 13.8 },
-      { id: 'pos-5', name: '3x Espresso Arabica Single', quantity: 3, unit: 'Tasse', unitPrice: 2.8, totalPrice: 8.4 },
+      { id: 'pos-1', name: '2x Rumpsteak 250g Kräuterbutter', quantity: 2, unit: 'pcs', unitPrice: 28.5, totalPrice: 57.0 },
+      { id: 'pos-2', name: '3x hausgemachte Pasta Pesto Genovese', quantity: 3, unit: 'pcs', unitPrice: 14.5, totalPrice: 43.5 },
+      { id: 'pos-3', name: '4x Fassbier Pils 0.4L', quantity: 4, unit: 'pcs', unitPrice: 4.6, totalPrice: 18.4 },
+      { id: 'pos-4', name: '2x San Pellegrino 0.75L', quantity: 2, unit: 'bottle', unitPrice: 6.9, totalPrice: 13.8 },
+      { id: 'pos-5', name: '3x Espresso Arabica Single', quantity: 3, unit: 'pcs', unitPrice: 2.8, totalPrice: 8.4 },
     ];
 
     const gross = previewItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
@@ -312,7 +305,7 @@ export function classifyAndParseDocument(file: {
       targetDescription: isDe
         ? 'Wird automatisch erfasst und bucht Zutaten über Rezeptur-Stücklisten (BOM) ab.'
         : 'Automatically processed and depletes ingredients via recipe BOMs.',
-      partnerName: 'POS Hauptkasse Gastraum (TSE-Signatur #81294)',
+      partnerName: 'POS Hauptkasse Gastraum (TSE #81294)',
       documentNumber: `POS-${Math.floor(100000 + Math.random() * 900000)}`,
       documentDate: new Date().toISOString(),
       currency: 'EUR',
@@ -326,10 +319,10 @@ export function classifyAndParseDocument(file: {
     };
   }
 
-  if (category === 'food_loss') {
+  if (category === 'food_loss' || category === 'kitchen_void') {
     const previewItems: DocumentLineItemPreview[] = [
-      { id: 'loss-1', name: 'Avocado Hass (überreif / Druckstellen)', sku: 'AVO-001', category: 'Frische Erzeugnisse', quantity: 4, unit: 'kg', unitPrice: 4.5, totalPrice: 18.0 },
-      { id: 'loss-2', name: 'Frische Petersilie kraus (verwelkt)', sku: 'HERB-002', category: 'Frische Erzeugnisse', quantity: 0.8, unit: 'kg', unitPrice: 8.0, totalPrice: 6.4 },
+      { id: 'loss-1', name: 'Avocado Hass (überreif / Druckstellen)', sku: 'AVO-001', category: 'Obst, Gemüse & Frische', quantity: 4, unit: 'kg', unitPrice: 4.5, totalPrice: 18.0 },
+      { id: 'loss-2', name: 'Frische Petersilie kraus (verwelkt)', sku: 'HERB-002', category: 'Obst, Gemüse & Frische', quantity: 0.8, unit: 'kg', unitPrice: 8.0, totalPrice: 6.4 },
     ];
 
     return {
@@ -340,7 +333,14 @@ export function classifyAndParseDocument(file: {
       mimeType: file.mimeType,
       format,
       category,
-      categoryLabel: isDe ? 'Bruch & Verderb Protokoll' : 'Food Spoilage & Loss Log',
+      categoryLabel:
+        category === 'kitchen_void'
+          ? isDe
+            ? 'Storno / Fehlbon Protokoll'
+            : 'Kitchen Void Log'
+          : isDe
+          ? 'Bruch & Verderb Protokoll'
+          : 'Food Spoilage & Loss Log',
       confidence,
       targetRoute: '/expiration',
       targetBadgeLabel: isDe ? 'MHD- & Verlustmanagement' : 'Expiry & Waste Management',
@@ -362,11 +362,11 @@ export function classifyAndParseDocument(file: {
 
   // Default: Supplier Delivery Invoice
   const previewItems: DocumentLineItemPreview[] = [
-    { id: 'inv-li-1', name: 'Frische Hähnchenbrustfilets Kikok', sku: 'CHK-001', category: 'Frische Erzeugnisse', quantity: 20, unit: 'kg', unitPrice: 7.2, totalPrice: 144.0, vatRate: 7 },
-    { id: 'inv-li-2', name: 'Kartoffeln Agria 25kg Sack', sku: 'POT-003', category: 'Trockenlager & Vorrat', quantity: 4, unit: 'sack', unitPrice: 16.5, totalPrice: 66.0, vatRate: 7 },
-    { id: 'inv-li-3', name: 'Rapsöl raffiniert 10L Kanister', sku: 'OIL-004', category: 'Trockenlager & Vorrat', quantity: 5, unit: 'canister', unitPrice: 22.0, totalPrice: 110.0, vatRate: 7 },
-    { id: 'inv-li-4', name: 'Espresso Bohnen Arabica 1kg', sku: 'DRK-ESP-01', category: 'Getränke & Alkoholfrei', quantity: 12, unit: 'kg', unitPrice: 18.5, totalPrice: 222.0, vatRate: 19 },
-    { id: 'inv-li-5', name: 'Mineralwasser Gourmet 24x0.25L', sku: 'DRK-WTR-02', category: 'Getränke & Alkoholfrei', quantity: 8, unit: 'crate', unitPrice: 12.8, totalPrice: 102.4, vatRate: 19 },
+    { id: 'inv-li-1', name: 'Frische Hähnchenbrustfilets Kikok', sku: 'CHK-001', category: 'Fleisch & Geflügel', quantity: 20, unit: 'kg', unitPrice: 7.2, totalPrice: 144.0, vatRate: 7 },
+    { id: 'inv-li-2', name: 'Kartoffeln Agria 25kg Sack', sku: 'POT-003', category: 'Trockenlager & Vorrat', quantity: 4, unit: 'pack', unitPrice: 16.5, totalPrice: 66.0, vatRate: 7 },
+    { id: 'inv-li-3', name: 'Rapsöl raffiniert 10L Kanister', sku: 'OIL-004', category: 'Trockenlager & Vorrat', quantity: 5, unit: 'pack', unitPrice: 22.0, totalPrice: 110.0, vatRate: 7 },
+    { id: 'inv-li-4', name: 'Espresso Bohnen Arabica 1kg', sku: 'DRK-ESP-01', category: 'Kaffee, Tee & Heißgetränke', quantity: 12, unit: 'kg', unitPrice: 18.5, totalPrice: 222.0, vatRate: 19 },
+    { id: 'inv-li-5', name: 'Mineralwasser Gourmet 24x0.25L', sku: 'DRK-WTR-02', category: 'Alkoholfrei & Softdrinks', quantity: 8, unit: 'pack', unitPrice: 12.8, totalPrice: 102.4, vatRate: 19 },
   ];
 
   const detectedBasis = detectAmountBasis({ rawText: fileName, defaultVatRatePct: 11 });
@@ -405,11 +405,205 @@ export function classifyAndParseDocument(file: {
 }
 
 /**
+ * Reclassifies an already-picked document when the user manually changes its target category.
+ * If the document's line items were extracted from real file content (OCR or CSV),
+ * preserves those real items and totals while updating the target workflow metadata.
+ */
+export function reclassifyDocument(
+  recognition: DocumentRecognitionResult,
+  newCategory: RecognizedDocumentCategory,
+): DocumentRecognitionResult {
+  const rebuilt = buildResultForCategory(
+    {
+      name: recognition.fileName,
+      uri: recognition.fileUri,
+      mimeType: recognition.mimeType,
+      size: recognition.fileSize,
+    },
+    newCategory,
+    1.0,
+    recognition.id,
+  );
+
+  if (recognition.extractedFromContent && recognition.previewItems.length > 0) {
+    return {
+      ...rebuilt,
+      documentNumber: recognition.documentNumber || rebuilt.documentNumber,
+      partnerName: recognition.partnerName || rebuilt.partnerName,
+      documentDate: recognition.documentDate || rebuilt.documentDate,
+      currency: recognition.currency || rebuilt.currency,
+      amountBasis: recognition.amountBasis || rebuilt.amountBasis,
+      vatRate: recognition.vatRate ?? rebuilt.vatRate,
+      subtotal: recognition.subtotal,
+      taxAmount: recognition.taxAmount,
+      totalGross: recognition.totalGross,
+      itemsCount: recognition.previewItems.length,
+      previewItems: recognition.previewItems,
+      detectedUpperGroups: recognition.detectedUpperGroups,
+      rawTextPreview: recognition.rawTextPreview,
+      extractedFromContent: true,
+    };
+  }
+
+  return rebuilt;
+}
+
+/**
+ * Classifies the document type and extracts business information.
+ */
+export function classifyAndParseDocument(
+  file: {
+    name: string;
+    uri: string;
+    mimeType?: string;
+    size?: number;
+  },
+  options?: DocumentRecognitionOptions,
+): DocumentRecognitionResult {
+  const fileName = file.name || 'Dokument.pdf';
+  const format = detectDocumentFormat(fileName, file.mimeType);
+  const lowerName = fileName.toLowerCase();
+
+  // 1. Classification Heuristics
+  let category: RecognizedDocumentCategory = 'supplier_invoice';
+  let confidence = 0.95;
+
+  const isInventoryCount =
+    lowerName.includes('inventur') ||
+    lowerName.includes('bestandsaufnahme') ||
+    lowerName.includes('zählung') ||
+    lowerName.includes('zaehlung') ||
+    lowerName.includes('zählprotokoll') ||
+    lowerName.includes('zaehlprotokoll') ||
+    lowerName.includes('stichtagsinventur') ||
+    lowerName.includes('istbestand') ||
+    lowerName.includes('ist-bestand') ||
+    lowerName.includes('ist_bestand') ||
+    lowerName.includes('inventory_count') ||
+    lowerName.includes('inventory-count') ||
+    lowerName.includes('inventory count') ||
+    lowerName.includes('stock_count') ||
+    lowerName.includes('stock-count') ||
+    lowerName.includes('stock count') ||
+    lowerName.includes('stocktake') ||
+    lowerName.includes('stock_take') ||
+    lowerName.includes('stock-take') ||
+    lowerName.includes('cycle_count') ||
+    lowerName.includes('cycle-count') ||
+    lowerName.includes('physical_count') ||
+    lowerName.includes('physical-count') ||
+    lowerName.includes('count_sheet') ||
+    lowerName.includes('count-sheet') ||
+    lowerName.includes('countlist');
+
+  const isCatalog =
+    lowerName.includes('artikel') ||
+    lowerName.includes('inventar') ||
+    lowerName.includes('inventory') ||
+    lowerName.includes('katalog') ||
+    lowerName.includes('catalog') ||
+    lowerName.includes('preisliste') ||
+    lowerName.includes('pricelist') ||
+    lowerName.includes('zutaten') ||
+    lowerName.includes('drinks') ||
+    lowerName.includes('getränke') ||
+    lowerName.includes('getraenke') ||
+    lowerName.includes('bestand') ||
+    lowerName.includes('lagerbestand') ||
+    lowerName.includes('sortiment') ||
+    lowerName.includes('produkte') ||
+    lowerName.includes('products') ||
+    lowerName.includes('stock') ||
+    lowerName.includes('poq') ||
+    lowerName.includes('par_level');
+
+  const isDelivery =
+    lowerName.includes('lieferschein') ||
+    lowerName.includes('delivery') ||
+    lowerName.includes('dock') ||
+    lowerName.includes('ls_') ||
+    lowerName.includes('ls-') ||
+    lowerName.includes('wareneingang');
+
+  const isPos =
+    lowerName.includes('z-bon') ||
+    lowerName.includes('zbon') ||
+    lowerName.includes('kassenbon') ||
+    lowerName.includes('kassenbeleg') ||
+    lowerName.includes('pos_') ||
+    lowerName.includes('pos-') ||
+    lowerName.includes('tse') ||
+    lowerName.includes('tagesabschluss');
+
+  const isLoss =
+    lowerName.includes('verderb') ||
+    lowerName.includes('bruch') ||
+    lowerName.includes('abschreibung') ||
+    lowerName.includes('waste') ||
+    lowerName.includes('spoilage') ||
+    lowerName.includes('loss');
+
+  const isVoid =
+    lowerName.includes('storno') ||
+    lowerName.includes('void') ||
+    lowerName.includes('fehlbon');
+
+  const isExplicitInvoice =
+    lowerName.includes('rechnung') ||
+    lowerName.includes('invoice') ||
+    lowerName.includes('faktura') ||
+    lowerName.includes('gutschrift') ||
+    lowerName.includes('re_') ||
+    lowerName.includes('re-');
+
+  if (isInventoryCount) {
+    category = 'inventory_count';
+    confidence = 0.98;
+  } else if (isCatalog) {
+    category = 'inventory_catalog';
+    confidence = 0.98;
+  } else if (isDelivery) {
+    category = 'delivery_note';
+    confidence = 0.97;
+  } else if (isPos) {
+    category = 'pos_receipt';
+    confidence = 0.98;
+  } else if (isLoss) {
+    category = 'food_loss';
+    confidence = 0.96;
+  } else if (isVoid) {
+    category = 'kitchen_void';
+    confidence = 0.95;
+  } else if (isExplicitInvoice) {
+    category = 'supplier_invoice';
+    confidence = 0.97;
+  } else if (options?.sourceContext === 'stock_count') {
+    category = 'inventory_count';
+    confidence = 0.94;
+  } else if (options?.sourceContext === 'inventory') {
+    category = 'inventory_catalog';
+    confidence = 0.94;
+  } else if (options?.sourceContext === 'delivery_notes') {
+    category = 'delivery_note';
+    confidence = 0.94;
+  } else if (format === 'xlsx' || format === 'xls' || format === 'csv') {
+    category = 'inventory_catalog';
+    confidence = 0.94;
+  } else {
+    category = 'supplier_invoice';
+    confidence = 0.96;
+  }
+
+  return buildResultForCategory(file, category, confidence);
+}
+
+/**
  * Helper to count recognized delivery items into inventory using NET quantities and NET unit costs.
  */
 async function countItemsIntoInventoryNet(
   recognition: DocumentRecognitionResult,
   reasonLabel: string,
+  mode: 'add' | 'set' = 'add',
 ): Promise<number> {
   const existing = await inventoryService.getItems().catch(() => []);
   let counted = 0;
@@ -417,12 +611,16 @@ async function countItemsIntoInventoryNet(
   for (const pi of recognition.previewItems) {
     const qtyCalc = calculateNetQuantity(pi.quantity || 0, pi.weightBasis || 'net', pi.tareWeight || 0);
     const netQty = qtyCalc.netQuantity;
-    if (netQty <= 0) continue;
+    if (netQty < 0 || (mode === 'add' && netQty <= 0)) continue;
+
+    if (pi.unit && customUnitService.isCustomUnit(pi.unit)) {
+      await customUnitService.addCustomUnit(pi.unit).catch(() => {});
+    }
 
     const priceCalc = calculateNetAmount(
       pi.unitPrice || 0,
       pi.amountBasis || recognition.amountBasis || 'net',
-      pi.vatRate ?? recognition.vatRate ?? 7,
+      pi.vatRate ?? recognition.vatRate ?? 0,
     );
     const netUnitPrice = priceCalc.netAmount;
 
@@ -433,12 +631,17 @@ async function countItemsIntoInventoryNet(
     );
 
     if (match) {
+      const delta = mode === 'set' ? netQty - Number(match.physicalStock || 0) : netQty;
+      if (delta === 0) {
+        counted++;
+        continue;
+      }
       try {
         await inventoryService.adjustStock(
           match.id,
-          netQty,
+          delta,
           reasonLabel,
-          `Auto-counted from ${recognition.documentNumber || recognition.fileName} (NET)`,
+          `${mode === 'set' ? 'Inventory count sync' : 'Auto-counted'} from ${recognition.documentNumber || recognition.fileName} (NET)`,
         );
         counted++;
       } catch {
@@ -450,14 +653,14 @@ async function countItemsIntoInventoryNet(
           name: pi.name,
           sku: pi.sku || `SKU-${Date.now().toString().slice(-4)}`,
           category: pi.category || 'General',
-          unit: pi.unit || 'kg',
+          unit: pi.unit || 'pcs',
           physicalStock: netQty,
           theoreticalStock: netQty,
-          targetStock: Math.max(10, Math.round(netQty * 1.5)),
-          safetyStock: Math.max(2, Math.round(netQty * 0.2)),
+          targetStock: 0,
+          safetyStock: 0,
           costPerUnit: netUnitPrice,
           costBasis: 'net',
-          status: netQty > 5 ? 'healthy' : 'low',
+          status: netQty > 0 ? 'healthy' : 'critical',
         });
         counted++;
       } catch {
@@ -474,72 +677,121 @@ async function countItemsIntoInventoryNet(
  */
 export async function applyDocumentAutoAssignment(
   recognition: DocumentRecognitionResult,
-  targetOverride?: string
+  targetOverride?: string,
 ): Promise<AutoAssignmentExecutionResult> {
   const target = targetOverride || recognition.targetRoute;
   const currentLang = i18n ? i18n.getLanguage() : 'de';
   const isDe = currentLang === 'de';
 
   try {
-    // 1. Assigning to Master Inventory (/inventory/overview) — ALWAYS normalize to NET
-    if (target.includes('/inventory')) {
+    // 1. Assigning to Inventory Count or Master Inventory (/stock-count or /inventory/overview) — ALWAYS normalize to NET
+    if (
+      target.includes('/stock-count') ||
+      target.includes('/inventory') ||
+      recognition.category === 'inventory_count'
+    ) {
       let createdGroups = 0;
       if (recognition.detectedUpperGroups && recognition.detectedUpperGroups.length > 0) {
         for (const grpName of recognition.detectedUpperGroups) {
-          const isDrink = grpName.toLowerCase().includes('getränk') || grpName.toLowerCase().includes('drink') || grpName.toLowerCase().includes('bier') || grpName.toLowerCase().includes('wein');
+          const isDrink =
+            grpName.toLowerCase().includes('getränk') ||
+            grpName.toLowerCase().includes('drink') ||
+            grpName.toLowerCase().includes('bier') ||
+            grpName.toLowerCase().includes('wein') ||
+            grpName.toLowerCase().includes('kaffee');
           try {
-            await upperGroupService.addCustomGroup(grpName, isDrink ? 'drinks' : 'food', isDrink ? 'Coffee' : 'Box');
-            createdGroups++;
+            const existingGroup = upperGroupService.resolveGroup(grpName);
+            if (!existingGroup) {
+              await upperGroupService.addCustomGroup(
+                grpName,
+                isDrink ? 'drinks' : 'food',
+                isDrink ? 'bottle' : 'kg',
+              );
+              createdGroups++;
+            }
           } catch {
             // Already exists or handled gracefully
           }
         }
       }
 
+      if (recognition.category === 'inventory_count' || target.includes('/stock-count')) {
+        const syncedCount = await countItemsIntoInventoryNet(
+          recognition,
+          'MANUAL_CORRECTION',
+          'set',
+        );
+
+        return {
+          success: syncedCount > 0,
+          category: 'inventory_count',
+          targetRoute: '/inventory/overview',
+          importedItemsCount: syncedCount,
+          createdUpperGroupsCount: createdGroups,
+          inventoryAutoCounted: true,
+          message:
+            syncedCount > 0
+              ? isDe
+                ? `Inventur übernommen: ${syncedCount} Artikel (Netto) im Inventar aktualisiert!`
+                : `Inventory count applied: ${syncedCount} items (Net) updated in inventory!`
+              : isDe
+              ? 'Inventur konnte nicht gespeichert werden. Bitte prüfen Sie Ihre Verbindung und Berechtigungen.'
+              : 'Inventory count could not be saved. Please check your connection and permissions.',
+        };
+      }
+
+      for (const pi of recognition.previewItems) {
+        if (pi.unit && customUnitService.isCustomUnit(pi.unit)) {
+          await customUnitService.addCustomUnit(pi.unit).catch(() => {});
+        }
+      }
+
       const itemsToImport: Array<Partial<InventoryItem>> = recognition.previewItems.map((pi) => {
-        const netQty = calculateNetQuantity(pi.quantity || 10, pi.weightBasis || 'net', pi.tareWeight || 0).netQuantity;
+        const netQty = calculateNetQuantity(pi.quantity || 0, pi.weightBasis || 'net', pi.tareWeight || 0).netQuantity;
         const netPrice = calculateNetAmount(
           pi.unitPrice || 0,
           pi.amountBasis || recognition.amountBasis || 'net',
-          pi.vatRate ?? recognition.vatRate ?? 7,
+          pi.vatRate ?? recognition.vatRate ?? 0,
         ).netAmount;
 
         return {
-          id: `imp-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`,
           name: pi.name,
           sku: pi.sku || `SKU-${Date.now().toString().slice(-4)}`,
-          category: pi.category || (pi.name.toLowerCase().includes('bier') || pi.name.toLowerCase().includes('wasser') || pi.name.toLowerCase().includes('espresso') ? 'Getränke & Alkoholfrei' : 'General'),
+          category:
+            pi.category ||
+            (pi.name.toLowerCase().includes('bier') ||
+            pi.name.toLowerCase().includes('wasser') ||
+            pi.name.toLowerCase().includes('espresso')
+              ? 'Alkoholfrei & Softdrinks'
+              : 'General'),
           unit: pi.unit || 'pcs',
           physicalStock: netQty,
           theoreticalStock: netQty,
-          targetStock: Math.max(10, Math.round(netQty * 1.5)),
-          safetyStock: Math.max(2, Math.round(netQty * 0.2)),
+          targetStock: 0,
+          safetyStock: 0,
           costPerUnit: netPrice,
           costBasis: 'net',
-          status: netQty > 5 ? 'healthy' : 'low',
-          batches: [
-            {
-              id: `B-${Date.now().toString().slice(-4)}`,
-              quantity: netQty,
-              expiryDate: new Date(Date.now() + 30 * 86400000).toISOString(),
-              daysRemaining: 30,
-            },
-          ],
+          status: netQty > 0 ? 'healthy' : 'critical',
         };
       });
 
       const importedCount = await inventoryService.bulkImportItems(itemsToImport);
 
       return {
-        success: true,
+        success: importedCount > 0,
         category: recognition.category,
         targetRoute: '/inventory/overview',
         importedItemsCount: importedCount,
         createdUpperGroupsCount: createdGroups,
         inventoryAutoCounted: true,
-        message: isDe
-          ? `${importedCount} Artikel (Netto) erfolgreich ins Inventar übernommen${createdGroups > 0 ? ` (${createdGroups} neue Warengruppen angelegt)` : ''}!`
-          : `Successfully imported ${importedCount} items (Net) into inventory${createdGroups > 0 ? ` (${createdGroups} upper groups created)` : ''}!`,
+        message:
+          importedCount > 0
+            ? isDe
+              ? `${importedCount} Artikel (Netto) erfolgreich ins Inventar übernommen${createdGroups > 0 ? ` (${createdGroups} neue Warengruppen angelegt)` : ''}!`
+              : `Successfully imported ${importedCount} items (Net) into inventory${createdGroups > 0 ? ` (${createdGroups} upper groups created)` : ''}!`
+            : isDe
+            ? 'Keine Artikel konnten importiert werden. Bitte prüfen Sie Ihre Verbindung und Berechtigungen.'
+            : 'No items could be imported. Please check your connection and permissions.',
       };
     }
 
@@ -572,7 +824,10 @@ export async function applyDocumentAutoAssignment(
         taxAmount: recognition.taxAmount || 68.2,
         totalAmount: recognition.totalGross || 612.6,
         skipDeductionAmount: recognition.skipDebtDeduction || 0,
-        skipDeductionReason: (recognition.skipDebtDeduction || 0) > 0 ? 'Leergut-Gutschrift / Kistenpfand automatisch abgezogen' : undefined,
+        skipDeductionReason:
+          (recognition.skipDebtDeduction || 0) > 0
+            ? 'Leergut-Gutschrift / Kistenpfand automatisch abgezogen'
+            : undefined,
         netPayableAmount: (recognition.totalGross || 612.6) - (recognition.skipDebtDeduction || 0),
         currency: recognition.currency || 'EUR',
         itemCount: recognition.itemsCount,
@@ -596,7 +851,8 @@ export async function applyDocumentAutoAssignment(
     if (target.includes('/orders') || recognition.category === 'delivery_note') {
       const countedItems = await countItemsIntoInventoryNet(
         recognition,
-        'Delivery Note Auto-Count (NET)',
+        'MANUAL_CORRECTION',
+        'add',
       );
 
       const createdNote = await deliveryNoteService.createDeliveryNote({
@@ -681,11 +937,459 @@ export async function applyDocumentAutoAssignment(
   }
 }
 
+function parseLocaleNumber(raw?: string): number | undefined {
+  if (!raw) return undefined;
+  let cleaned = raw
+    .replace(/CHF|EUR|USD|Fr\.?|€|\$/gi, '')
+    .replace(/['\u2019\s]/g, '')
+    .trim();
+  if (!cleaned) return undefined;
+
+  // Handle European format like 1.250,50 -> 1250.50
+  if (cleaned.includes(',') && cleaned.includes('.')) {
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (cleaned.includes(',')) {
+    cleaned = cleaned.replace(',', '.');
+  }
+
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function splitDelimitedLine(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+/**
+ * Parses a CSV/TSV inventory sheet (German/Swiss/English headers) into structured line items.
+ */
+export function parseDelimitedInventoryText(text: string): {
+  items: DocumentLineItemPreview[];
+  currency?: string;
+} | null {
+  const lines = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  if (lines.length < 2) return null;
+
+  const headerLine = lines[0];
+  const semicolonCount = (headerLine.match(/;/g) || []).length;
+  const tabCount = (headerLine.match(/\t/g) || []).length;
+  const commaCount = (headerLine.match(/,/g) || []).length;
+  const delimiter =
+    tabCount >= semicolonCount && tabCount >= commaCount && tabCount > 0
+      ? '\t'
+      : semicolonCount >= commaCount && semicolonCount > 0
+      ? ';'
+      : ',';
+
+  const headers = splitDelimitedLine(headerLine, delimiter).map((h) =>
+    h.toLowerCase().replace(/[^a-z0-9äöüß]+/g, ' ').trim(),
+  );
+
+  const findCol = (patterns: string[], excludeIndices: number[] = []): number => {
+    for (const p of patterns) {
+      const exact = headers.findIndex((h, idx) => !excludeIndices.includes(idx) && h === p);
+      if (exact !== -1) return exact;
+    }
+    for (const p of patterns) {
+      const partial = headers.findIndex(
+        (h, idx) => !excludeIndices.includes(idx) && h.includes(p),
+      );
+      if (partial !== -1) return partial;
+    }
+    return -1;
+  };
+
+  const skuCol = findCol(['artikelnummer', 'artikelnr', 'art nr', 'artnr', 'sku', 'code']);
+  const nameCol = findCol(
+    [
+      'bezeichnung',
+      'artikelname',
+      'produktname',
+      'description',
+      'beschreibung',
+      'name',
+      'produkt',
+      'product',
+      'artikel',
+    ],
+    skuCol !== -1 ? [skuCol] : [],
+  );
+  const vintageCol = findCol(['jahrgang', 'vintage']);
+  const categoryCol = findCol([
+    'artikelkategorie',
+    'warengruppe',
+    'obergruppe',
+    'kategorie',
+    'category',
+    'group',
+  ]);
+  const unitCol = findCol([
+    'abfuellung',
+    'abfüllung',
+    'mengeneinheit',
+    'einheit',
+    'unit',
+    'gebinde',
+    'pack size',
+    'me',
+  ]);
+  const priceCol = findCol([
+    'einzelpreis',
+    'einkaufspreis',
+    'unit price',
+    'unitprice',
+    'preis',
+    'price',
+    'cost',
+    'ep',
+    'ek',
+  ]);
+  const qtyCol = findCol([
+    'zwischenbestand',
+    'ist bestand',
+    'istbestand',
+    'bestand',
+    'menge',
+    'anzahl',
+    'quantity',
+    'counted',
+    'count',
+    'stock',
+    'qty',
+  ]);
+  const totalCol = findCol(['total', 'gesamtpreis', 'gesamt', 'summe', 'wert']);
+
+  if (nameCol === -1 && skuCol === -1) return null;
+
+  const detectedCurrency = /\bCHF\b/i.test(text)
+    ? 'CHF'
+    : /\bUSD\b|\$/i.test(text)
+    ? 'USD'
+    : /\bEUR\b|€/i.test(text)
+    ? 'EUR'
+    : undefined;
+
+  const items: DocumentLineItemPreview[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const cols = splitDelimitedLine(lines[i], delimiter);
+    const baseName = nameCol !== -1 ? (cols[nameCol] || '').trim() : '';
+    const sku = skuCol !== -1 ? (cols[skuCol] || '').trim() : '';
+    if (!baseName && !sku) continue;
+
+    // Skip summary/footer rows
+    const lowerName = baseName.toLowerCase();
+    if (lowerName === 'total' || lowerName === 'summe' || lowerName === 'gesamt') continue;
+
+    const vintage = vintageCol !== -1 ? (cols[vintageCol] || '').trim() : '';
+    const displayName =
+      baseName && vintage && !baseName.includes(vintage)
+        ? `${baseName} (${vintage})`
+        : baseName || sku;
+
+    const category = categoryCol !== -1 ? (cols[categoryCol] || '').trim() || undefined : undefined;
+    const unit = (unitCol !== -1 ? (cols[unitCol] || '').trim() : '') || 'pcs';
+    const qty = qtyCol !== -1 ? parseLocaleNumber(cols[qtyCol]) ?? 0 : 0;
+    const unitPrice = priceCol !== -1 ? parseLocaleNumber(cols[priceCol]) : undefined;
+    const rawTotal = totalCol !== -1 ? parseLocaleNumber(cols[totalCol]) : undefined;
+    const totalPrice =
+      rawTotal !== undefined
+        ? rawTotal
+        : unitPrice !== undefined
+        ? Math.round(unitPrice * qty * 100) / 100
+        : undefined;
+
+    items.push({
+      id: `csv-${i}`,
+      name: displayName,
+      sku: sku || undefined,
+      category,
+      quantity: qty,
+      unit,
+      unitPrice,
+      totalPrice,
+      vatRate: 0,
+      amountBasis: 'net',
+    });
+  }
+
+  return items.length > 0 ? { items, currency: detectedCurrency } : null;
+}
+
+function hydrateRecognitionWithExtractedItems(
+  base: DocumentRecognitionResult,
+  extracted: {
+    items: DocumentLineItemPreview[];
+    currency?: string;
+    partnerName?: string;
+    documentNumber?: string;
+    documentDate?: string;
+    amountBasis?: AmountBasis;
+    vatRate?: number;
+    netAmount?: number;
+    taxAmount?: number;
+    totalAmount?: number;
+    confidence?: number;
+  },
+): DocumentRecognitionResult {
+  const items = extracted.items;
+  const basis: AmountBasis = extracted.amountBasis || base.amountBasis || 'net';
+  const vatRate = extracted.vatRate ?? (base.category === 'inventory_count' ? 0 : base.vatRate ?? 0);
+
+  const rawSum = items.reduce((sum, it) => {
+    const lineVal =
+      typeof it.totalPrice === 'number'
+        ? it.totalPrice
+        : typeof it.unitPrice === 'number'
+        ? it.unitPrice * it.quantity
+        : 0;
+    return sum + lineVal;
+  }, 0);
+
+  const computedCalc = calculateNetAmount(rawSum, basis, vatRate);
+  const subtotal =
+    typeof extracted.netAmount === 'number' && extracted.netAmount > 0
+      ? extracted.netAmount
+      : computedCalc.netAmount;
+  const taxAmount =
+    typeof extracted.taxAmount === 'number' ? extracted.taxAmount : computedCalc.taxAmount;
+  const totalGross =
+    typeof extracted.totalAmount === 'number' && extracted.totalAmount > 0
+      ? extracted.totalAmount
+      : computedCalc.grossAmount;
+
+  const uniqueGroups = Array.from(
+    new Set(
+      items
+        .map((it) => (it.category || '').trim())
+        .filter((cat) => cat.length > 0),
+    ),
+  );
+
+  return {
+    ...base,
+    confidence: extracted.confidence ?? base.confidence,
+    partnerName: extracted.partnerName || base.partnerName,
+    documentNumber: extracted.documentNumber || base.documentNumber,
+    documentDate: extracted.documentDate || base.documentDate,
+    currency: extracted.currency || base.currency,
+    amountBasis: basis,
+    vatRate,
+    subtotal,
+    taxAmount,
+    totalGross,
+    itemsCount: items.length,
+    previewItems: items,
+    detectedUpperGroups: uniqueGroups.length > 0 ? uniqueGroups : base.detectedUpperGroups,
+    extractedFromContent: true,
+  };
+}
+
+function resolveMimeTypeForFile(fileName: string, mimeType?: string): string {
+  const clean = (mimeType || '').toLowerCase().split(';')[0].trim();
+  if (clean && clean !== 'application/octet-stream') {
+    return clean;
+  }
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  return 'application/pdf';
+}
+
+async function readFileAsDataUrl(uri: string, targetMimeType: string): Promise<string | null> {
+  try {
+    if (uri.startsWith('data:')) {
+      return uri;
+    }
+    const response = await fetch(uri);
+    const blob = await response.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
+      reader.readAsDataURL(blob);
+    });
+    if (!dataUrl || !dataUrl.includes(';base64,')) {
+      return null;
+    }
+    // Ensure PDFs/images carry their real MIME type instead of application/octet-stream
+    return dataUrl.replace(
+      /^data:[^;]*;base64,/i,
+      `data:${targetMimeType};base64,`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+function mapCategoryToOcrDocumentType(category: RecognizedDocumentCategory): string {
+  if (category === 'inventory_count') return 'inventory_count';
+  if (category === 'inventory_catalog') return 'inventory_catalog';
+  if (category === 'pos_receipt') return 'order_invoice';
+  if (category === 'supplier_invoice') return 'supplier_invoice';
+  return 'goods_receipt';
+}
+
+async function tryExtractViaBackendOcr(
+  file: { name: string; uri: string; mimeType?: string; size?: number },
+  base: DocumentRecognitionResult,
+): Promise<DocumentRecognitionResult | null> {
+  try {
+    const resolvedMime = resolveMimeTypeForFile(file.name, file.mimeType);
+    const dataUrl = await readFileAsDataUrl(file.uri, resolvedMime);
+    if (!dataUrl) return null;
+
+    const preferredDocType = mapCategoryToOcrDocumentType(base.category);
+    const safeFileName = (file.name || 'document.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+
+    let scanRes: { documentId: string; status: string } | null = null;
+    try {
+      scanRes = await apiClient.post<{ documentId: string; status: string }>('/ocr/scan', {
+        documentType: preferredDocType,
+        storagePath: `uploads/${safeFileName}`,
+        imageBase64: dataUrl,
+        autoCountInventory: false,
+      });
+    } catch (scanErr: any) {
+      const msg = String(scanErr?.message || '');
+      // Backward compatibility: if deployed server does not yet allow inventory_count/inventory_catalog enum
+      if (
+        (preferredDocType === 'inventory_count' || preferredDocType === 'inventory_catalog') &&
+        (msg.includes('validation') || msg.includes('documentType'))
+      ) {
+        scanRes = await apiClient.post<{ documentId: string; status: string }>('/ocr/scan', {
+          documentType: 'goods_receipt',
+          storagePath: `uploads/${safeFileName}`,
+          imageBase64: dataUrl,
+          autoCountInventory: false,
+        });
+      } else {
+        throw scanErr;
+      }
+    }
+
+    if (!scanRes?.documentId) return null;
+
+    const detail = await apiClient.get<{
+      overallConfidence?: number;
+      metadata?: {
+        documentNumber?: string;
+        date?: string;
+        supplierName?: string;
+        currency?: string;
+        netAmount?: number;
+        taxAmount?: number;
+        totalAmount?: number;
+        amountBasis?: 'net' | 'gross';
+        vatRate?: number;
+      };
+      extractedLines?: Array<{
+        id?: string;
+        lineNumber?: number;
+        description: string;
+        articleNumber?: string;
+        category?: string;
+        quantity: number;
+        unit?: string;
+        unitPrice?: number;
+        totalPrice?: number;
+        netUnitPrice?: number;
+        amountBasis?: 'net' | 'gross';
+        vatRate?: number;
+        weightBasis?: 'net' | 'gross';
+        tareWeight?: number;
+      }>;
+    }>(`/ocr/documents/${scanRes.documentId}`);
+
+    const lines = Array.isArray(detail?.extractedLines) ? detail.extractedLines : [];
+    const docNum = detail?.metadata?.documentNumber || '';
+    const isResilientFallback =
+      docNum.startsWith('POS-FALLBACK-') ||
+      (lines.length === 1 &&
+        (lines[0].description || '').toLowerCase().includes('fallback item'));
+
+    if (lines.length === 0 || isResilientFallback) {
+      return null;
+    }
+
+    const mappedItems: DocumentLineItemPreview[] = lines.map((line, idx) => ({
+      id: line.id || `ocr-line-${idx + 1}`,
+      name: line.description || `Item ${idx + 1}`,
+      sku: line.articleNumber || undefined,
+      category: line.category || undefined,
+      quantity: Number(line.quantity ?? 0),
+      unit: (line.unit || '').trim() || 'pcs',
+      unitPrice:
+        line.netUnitPrice !== undefined
+          ? Number(line.netUnitPrice)
+          : line.unitPrice !== undefined
+          ? Number(line.unitPrice)
+          : undefined,
+      totalPrice: line.totalPrice !== undefined ? Number(line.totalPrice) : undefined,
+      vatRate: line.vatRate,
+      amountBasis: line.amountBasis,
+      weightBasis: line.weightBasis,
+      tareWeight: line.tareWeight,
+    }));
+
+    return hydrateRecognitionWithExtractedItems(base, {
+      items: mappedItems,
+      currency: detail.metadata?.currency,
+      partnerName: detail.metadata?.supplierName,
+      documentNumber: detail.metadata?.documentNumber,
+      documentDate: detail.metadata?.date,
+      amountBasis: detail.metadata?.amountBasis,
+      vatRate: detail.metadata?.vatRate,
+      netAmount: detail.metadata?.netAmount,
+      taxAmount: detail.metadata?.taxAmount,
+      totalAmount: detail.metadata?.totalAmount,
+      confidence:
+        typeof detail.overallConfidence === 'number' ? detail.overallConfidence : base.confidence,
+    });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Universal document picker allowing PDF, Excel (XLSX, XLS), CSV and Images,
- * followed by automatic AI & rule-based recognition.
+ * followed by automatic AI & rule-based recognition (with real content extraction for CSV/PDF/Images).
  */
-export async function pickAndRecognizeDocument(): Promise<DocumentRecognitionResult | null> {
+export async function pickAndRecognizeDocument(
+  options?: DocumentRecognitionOptions,
+): Promise<DocumentRecognitionResult | null> {
   try {
     const result = await DocumentPicker.getDocumentAsync({
       type: [
@@ -703,12 +1407,41 @@ export async function pickAndRecognizeDocument(): Promise<DocumentRecognitionRes
     }
 
     const file = result.assets[0];
-    return classifyAndParseDocument({
+    const pickedFile = {
       name: file.name,
       uri: file.uri,
       mimeType: file.mimeType,
       size: file.size,
-    });
+    };
+
+    const baseRecognition = classifyAndParseDocument(pickedFile, options);
+
+    // 1. Direct client-side parsing for CSV files
+    if (baseRecognition.format === 'csv' && file.uri) {
+      try {
+        const res = await fetch(file.uri);
+        const text = await res.text();
+        const parsed = parseDelimitedInventoryText(text);
+        if (parsed && parsed.items.length > 0) {
+          return hydrateRecognitionWithExtractedItems(baseRecognition, {
+            items: parsed.items,
+            currency: parsed.currency,
+          });
+        }
+      } catch {
+        // Fall back to base classification preview
+      }
+    }
+
+    // 2. Real backend multimodal OCR extraction for PDFs and images
+    if ((baseRecognition.format === 'pdf' || baseRecognition.format === 'image') && file.uri) {
+      const ocrExtracted = await tryExtractViaBackendOcr(pickedFile, baseRecognition);
+      if (ocrExtracted) {
+        return ocrExtracted;
+      }
+    }
+
+    return baseRecognition;
   } catch (err) {
     console.warn('[documentRecognitionService] pickAndRecognizeDocument error:', err);
     return null;

@@ -35,10 +35,26 @@ export class PresignedUploadRequestDto {
 
   @ApiProperty({
     example: 'order_invoice',
-    enum: ['pos_z_report', 'supplier_invoice', 'generic_receipt', 'order_invoice', 'goods_receipt'],
+    enum: [
+      'pos_z_report',
+      'supplier_invoice',
+      'generic_receipt',
+      'order_invoice',
+      'goods_receipt',
+      'inventory_count',
+      'inventory_catalog',
+    ],
     description: 'Document classification type',
   })
-  @IsEnum(['pos_z_report', 'supplier_invoice', 'generic_receipt', 'order_invoice', 'goods_receipt'])
+  @IsEnum([
+    'pos_z_report',
+    'supplier_invoice',
+    'generic_receipt',
+    'order_invoice',
+    'goods_receipt',
+    'inventory_count',
+    'inventory_catalog',
+  ])
   documentType!: string;
 }
 
@@ -53,10 +69,26 @@ export class TriggerScanRequestDto {
 
   @ApiPropertyOptional({
     example: 'order_invoice',
-    enum: ['pos_z_report', 'supplier_invoice', 'generic_receipt', 'order_invoice', 'goods_receipt'],
+    enum: [
+      'pos_z_report',
+      'supplier_invoice',
+      'generic_receipt',
+      'order_invoice',
+      'goods_receipt',
+      'inventory_count',
+      'inventory_catalog',
+    ],
   })
   @IsOptional()
-  @IsEnum(['pos_z_report', 'supplier_invoice', 'generic_receipt', 'order_invoice', 'goods_receipt'])
+  @IsEnum([
+    'pos_z_report',
+    'supplier_invoice',
+    'generic_receipt',
+    'order_invoice',
+    'goods_receipt',
+    'inventory_count',
+    'inventory_catalog',
+  ])
   documentType?: string;
 
   @ApiPropertyOptional({ description: 'Optional base64 image representation' })
@@ -207,9 +239,28 @@ export class QueryOcrDocumentsDto extends PaginationQueryDto {
   @IsEnum(['processing', 'review_pending', 'confirmed', 'rejected', 'failed'])
   status?: OcrStatus;
 
-  @ApiPropertyOptional({ example: 'pos_z_report', enum: ['pos_z_report', 'supplier_invoice', 'generic_receipt'] })
+  @ApiPropertyOptional({
+    example: 'pos_z_report',
+    enum: [
+      'pos_z_report',
+      'supplier_invoice',
+      'generic_receipt',
+      'order_invoice',
+      'goods_receipt',
+      'inventory_count',
+      'inventory_catalog',
+    ],
+  })
   @IsOptional()
-  @IsEnum(['pos_z_report', 'supplier_invoice', 'generic_receipt'])
+  @IsEnum([
+    'pos_z_report',
+    'supplier_invoice',
+    'generic_receipt',
+    'order_invoice',
+    'goods_receipt',
+    'inventory_count',
+    'inventory_catalog',
+  ])
   documentType?: string;
 
   @ApiPropertyOptional({ example: '2026-08-01' })
@@ -239,14 +290,35 @@ export class OcrItemResponseDto {
   @ApiPropertyOptional({ example: 'ART-101' })
   articleNumber?: string;
 
+  @ApiPropertyOptional({ example: 'Weissweine' })
+  category?: string;
+
   @ApiProperty({ example: 2 })
   quantity!: number;
+
+  @ApiPropertyOptional({ example: '75cl' })
+  unit?: string;
 
   @ApiPropertyOptional({ example: 4.0 })
   unitPrice?: number;
 
   @ApiPropertyOptional({ example: 8.0 })
   totalPrice?: number;
+
+  @ApiPropertyOptional({ example: 'net', enum: ['net', 'gross'] })
+  amountBasis?: 'net' | 'gross';
+
+  @ApiPropertyOptional({ example: 7 })
+  vatRate?: number;
+
+  @ApiPropertyOptional({ example: 4.0 })
+  netUnitPrice?: number;
+
+  @ApiPropertyOptional({ example: 'net', enum: ['net', 'gross'] })
+  weightBasis?: 'net' | 'gross';
+
+  @ApiPropertyOptional({ example: 0.5 })
+  tareWeight?: number;
 
   @ApiProperty({ example: 0.96, description: 'Document AI OCR parsing confidence (0.0 to 1.0)' })
   confidence!: number;

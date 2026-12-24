@@ -10,6 +10,7 @@ export interface RawOcrLineItem {
   rawText: string;
   description: string;
   articleNumber?: string;
+  category?: string;
   quantity: number;
   unit?: string;
   unitPrice?: number;

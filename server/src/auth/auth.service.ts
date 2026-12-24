@@ -504,6 +504,7 @@ export class AuthService implements IAuthService {
       admin: ['*'],
       manager: [
         'inventory:create',
+        'inventory:manage_skus',
         'inventory:view',
         'inventory:adjust',
         'inventory:archive',

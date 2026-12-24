@@ -112,7 +112,7 @@ export interface ApiRequestOptions extends RequestInit {
 
 async function request<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
   const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-  const timeoutMs = options.timeoutMs || 8000;
+  const timeoutMs = options.timeoutMs || 20000;
   const retryCount = options._retryCount || 0;
 
   // Retrieve current active token if not manually set

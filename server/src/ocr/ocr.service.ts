@@ -93,6 +93,26 @@ export class OcrService {
     return detail;
   }
 
+  private detectMimeType(imageBase64?: string, storagePath?: string): string {
+    if (imageBase64) {
+      const match = imageBase64.match(/^data:([^;]+);base64,/i);
+      if (match && match[1]) {
+        const clean = match[1].trim().toLowerCase();
+        if (clean && clean !== 'application/octet-stream') {
+          return clean;
+        }
+      }
+    }
+
+    const lowerPath = (storagePath || '').toLowerCase();
+    if (lowerPath.endsWith('.pdf')) return 'application/pdf';
+    if (lowerPath.endsWith('.png')) return 'image/png';
+    if (lowerPath.endsWith('.webp')) return 'image/webp';
+    if (lowerPath.endsWith('.heic')) return 'image/heic';
+    if (lowerPath.endsWith('.heif')) return 'image/heif';
+    return 'image/jpeg';
+  }
+
   /**
    * Trigger OCR processing for a previously uploaded or base64 document.
    */
@@ -119,23 +139,34 @@ export class OcrService {
   }> {
     const documentType = dto.documentType || 'pos_z_report';
     const storagePath = dto.storagePath || `stores/${storeId}/ocr/pos_z_report_${Date.now()}.jpg`;
-    this.logger.log(`OcrService.triggerScan on path: ${storagePath} in store: ${storeId}`);
+    const detectedMimeType = this.detectMimeType(dto.imageBase64, storagePath);
+    this.logger.log(
+      `OcrService.triggerScan on path: ${storagePath} (mime=${detectedMimeType}) in store: ${storeId}`,
+    );
 
     const fileName = storagePath.split('/').pop() || 'receipt.jpg';
+    const estimatedBytes =
+      dto.imageBase64 && dto.imageBase64.trim() !== ''
+        ? Math.max(1, Math.floor((dto.imageBase64.replace(/^data:[^;]+;base64,/i, '').length * 3) / 4))
+        : 100000;
+
     const doc = await this.ocrRepository.createDocument({
       storeId,
       documentType,
       fileName,
       storagePath,
-      mimeType: 'image/jpeg',
-      fileSizeBytes: 100000,
+      mimeType: detectedMimeType,
+      fileSizeBytes: estimatedBytes,
       actorId,
     });
 
-    // Load real image from base64, storagePath on disk, or sample fixtures
+    // Load real document/image from base64, storagePath on disk, or sample fixtures
     let sampleBuffer: Buffer;
     if (dto.imageBase64 && dto.imageBase64.trim() !== '') {
-      sampleBuffer = Buffer.from(dto.imageBase64.replace(/^data:image\/\w+;base64,/, ''), 'base64');
+      sampleBuffer = Buffer.from(
+        dto.imageBase64.replace(/^data:[^;]+;base64,/i, ''),
+        'base64',
+      );
     } else {
       const resolvedPath = path.resolve(process.cwd(), storagePath);
       const fixturePath = path.resolve(process.cwd(), '../data-sample/receipt/rec-1.jpg');
@@ -152,7 +183,7 @@ export class OcrService {
       }
     }
 
-    await this.processBuffer(doc.id, sampleBuffer, 'image/jpeg', storeId, documentType);
+    await this.processBuffer(doc.id, sampleBuffer, detectedMimeType, storeId, documentType);
 
     const docDetail = await this.getDocumentById(doc.id, storeId);
 

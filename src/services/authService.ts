@@ -282,6 +282,19 @@ export class RealAuthService implements IAuthService {
             .maybeSingle();
           if (dbUser?.default_store_id) {
             storeIdFromDb = dbUser.default_store_id;
+          } else {
+            const { data: assignment } = await supabase
+              .from('user_store_assignments')
+              .select('store_id')
+              .eq('user_id', authData.user.id)
+              .is('deleted_at', null)
+              .limit(1)
+              .maybeSingle();
+            if (assignment?.store_id) {
+              storeIdFromDb = assignment.store_id;
+            }
+          }
+          if (storeIdFromDb) {
             const { data: dbStore } = await supabase
               .from('stores')
               .select('name')
@@ -405,6 +418,9 @@ export class RealAuthService implements IAuthService {
             role,
           }
         );
+        if (newUser.storeId) {
+          setActiveStoreId(newUser.storeId);
+        }
         this.currentUser = newUser;
         return { user: newUser, emailNeedsVerification: false };
       }
@@ -444,6 +460,9 @@ export class RealAuthService implements IAuthService {
         role,
       });
 
+      if (newUser.storeId) {
+        setActiveStoreId(newUser.storeId);
+      }
       this.currentUser = newUser;
       return { user: newUser, emailNeedsVerification };
     } catch (err: any) {
@@ -520,6 +539,9 @@ export class RealAuthService implements IAuthService {
             role: 'admin',
           }
         );
+        if (newUser.storeId) {
+          setActiveStoreId(newUser.storeId);
+        }
         this.currentUser = newUser;
         return { user: newUser, emailNeedsVerification: false };
       }
@@ -560,6 +582,9 @@ export class RealAuthService implements IAuthService {
         role: 'admin',
       });
 
+      if (newUser.storeId) {
+        setActiveStoreId(newUser.storeId);
+      }
       this.currentUser = newUser;
       return { user: newUser, emailNeedsVerification };
     } catch (err: any) {
@@ -703,6 +728,9 @@ export class RealAuthService implements IAuthService {
 
   async getCurrentUser(): Promise<AuthUser | null> {
     if (this.currentUser) {
+      if (this.currentUser.storeId && !getActiveStoreId()) {
+        setActiveStoreId(this.currentUser.storeId);
+      }
       return this.currentUser;
     }
     try {
@@ -749,6 +777,19 @@ export class RealAuthService implements IAuthService {
             .maybeSingle();
           if (dbUser?.default_store_id) {
             storeIdFromDb = dbUser.default_store_id;
+          } else {
+            const { data: assignment } = await supabase
+              .from('user_store_assignments')
+              .select('store_id')
+              .eq('user_id', sessionData.session.user.id)
+              .is('deleted_at', null)
+              .limit(1)
+              .maybeSingle();
+            if (assignment?.store_id) {
+              storeIdFromDb = assignment.store_id;
+            }
+          }
+          if (storeIdFromDb) {
             const { data: dbStore } = await supabase
               .from('stores')
               .select('name')

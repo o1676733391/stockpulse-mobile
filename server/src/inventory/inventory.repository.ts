@@ -328,7 +328,15 @@ export class InventoryRepository implements IInventoryRepository {
       );
     }
 
-    const initialStatus: StockStatus = 'critical'; // 0 stock < safetyStock
+    const initialStock = Math.max(0, Number(data.physicalStock ?? 0));
+    let initialStatus: StockStatus = 'healthy';
+    if (initialStock <= 0) {
+      initialStatus = 'critical';
+    } else if (initialStock < data.safetyStock) {
+      initialStatus = 'low';
+    } else if (data.targetStock > 0 && initialStock > data.targetStock * 1.5) {
+      initialStatus = 'overstock';
+    }
 
     const { data: created, error } = await client
       .from('inventory_items')
@@ -338,8 +346,8 @@ export class InventoryRepository implements IInventoryRepository {
         name: data.name.trim(),
         category_id: data.categoryId,
         unit: data.unit,
-        physical_stock: 0,
-        theoretical_stock: 0,
+        physical_stock: initialStock,
+        theoretical_stock: initialStock,
         target_stock: data.targetStock,
         safety_stock: data.safetyStock,
         cost_per_unit: data.costPerUnit,

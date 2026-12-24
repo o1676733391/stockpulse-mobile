@@ -74,17 +74,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authState, setAuthState] = useState<AuthState>('INITIALIZING');
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
 
+  const syncActiveStore = useCallback((storeId?: string | null) => {
+    if (
+      storeId &&
+      storeId !== 'pending' &&
+      storeId !== 'unassigned' &&
+      !storeId.startsWith('store-mock-')
+    ) {
+      setActiveStoreId(storeId);
+    }
+  }, []);
+
   // Keep apiClient activeStoreId synchronized with the authenticated user's storeId
   useEffect(() => {
-    if (
-      user?.storeId &&
-      user.storeId !== 'pending' &&
-      user.storeId !== 'unassigned' &&
-      !user.storeId.startsWith('store-mock-')
-    ) {
-      setActiveStoreId(user.storeId);
-    }
-  }, [user?.storeId]);
+    syncActiveStore(user?.storeId);
+  }, [user?.storeId, syncActiveStore]);
 
   // Initialize session & register state listeners
   useEffect(() => {
@@ -119,6 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (currentUser.status === 'inactive') {
               setAuthState('ACCOUNT_DISABLED');
             } else {
+              syncActiveStore(currentUser.storeId);
               setUser(currentUser);
               setAuthState('AUTHENTICATED');
             }
@@ -162,6 +167,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               if (currentUser.status === 'inactive') {
                 setAuthState('ACCOUNT_DISABLED');
               } else {
+                syncActiveStore(currentUser.storeId);
                 setUser(currentUser);
                 setAuthState('AUTHENTICATED');
               }
@@ -183,7 +189,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       mounted = false;
       authListener?.subscription?.unsubscribe();
     };
-  }, []);
+  }, [syncActiveStore]);
 
   const login = useCallback(async (email: string, password?: string): Promise<LoginResult> => {
     try {
@@ -194,6 +200,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return result;
       }
 
+      syncActiveStore(result.user.storeId);
       setUser(result.user);
       setAuthState('AUTHENTICATED');
       return result;
@@ -203,7 +210,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       throw err;
     }
-  }, []);
+  }, [syncActiveStore]);
 
   const register = useCallback(
     async (
@@ -227,13 +234,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUnverifiedEmail(email);
         setAuthState('EMAIL_VERIFICATION_REQUIRED');
       } else {
+        syncActiveStore(result.user.storeId);
         setUser(result.user);
         setAuthState('AUTHENTICATED');
       }
 
       return result;
     },
-    []
+    [syncActiveStore]
   );
 
   const registerRestaurant = useCallback(
@@ -244,13 +252,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUnverifiedEmail(payload.adminEmail);
         setAuthState('EMAIL_VERIFICATION_REQUIRED');
       } else {
+        syncActiveStore(result.user.storeId);
         setUser(result.user);
         setAuthState('AUTHENTICATED');
       }
 
       return result;
     },
-    []
+    [syncActiveStore]
   );
 
   const logout = useCallback(async () => {
@@ -283,13 +292,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const switchRole = useCallback(async (newRole: UserRole) => {
     const updated = await authService.switchUserRole(newRole);
+    syncActiveStore(updated.storeId);
     setUser(updated);
-  }, []);
+  }, [syncActiveStore]);
 
   const refreshUser = useCallback(async (): Promise<AuthUser | null> => {
     try {
       const currentUser = await authService.getCurrentUser();
       if (currentUser) {
+        syncActiveStore(currentUser.storeId);
         setUser(currentUser);
         if (currentUser.status === 'inactive') {
           setAuthState('ACCOUNT_DISABLED');
@@ -301,7 +312,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       return null;
     }
-  }, []);
+  }, [syncActiveStore]);
 
   const rolePermissions = useMemo<Permission[]>(() => {
     const roleDef = ROLES[user.role];

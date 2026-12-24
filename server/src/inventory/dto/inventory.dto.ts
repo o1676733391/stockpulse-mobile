@@ -105,6 +105,12 @@ export class CreateInventoryItemDto {
   @IsInt()
   @Min(1)
   shelfLifeDays?: number;
+
+  @ApiPropertyOptional({ example: 10, description: 'Optional initial opening physical stock (Net)' })
+  @IsOptional()
+  @IsNumber({}, { message: 'Physical stock must be a number' })
+  @Min(0, { message: 'Physical stock cannot be negative' })
+  physicalStock?: number;
 }
 
 export class UpdateInventoryItemDto {

@@ -10,10 +10,11 @@ import { TopBar } from '@/components/ui/top-bar';
 import { BadgeVariant, Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { useI18n } from '@/i18n/I18nContext';
+import { setActiveStoreId } from '@/services/apiClient';
 import { inventoryService } from '@/services/inventoryService';
 import { UpperGroup, upperGroupService } from '@/services/upperGroupService';
 import { InventoryItem } from '@/types/inventory';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -72,12 +73,15 @@ export default function InventoryListScreen() {
 
   const handlePickDocument = async () => {
     try {
-      const result = await pickAndRecognizeDocument();
+      const result = await pickAndRecognizeDocument({ sourceContext: 'inventory' });
       if (result) {
         setRecognitionResult(result);
       }
     } catch (err: any) {
-      Alert.alert('Fehler', 'Dokument konnte nicht geöffnet werden');
+      Alert.alert(
+        language === 'de' ? 'Fehler' : 'Error',
+        language === 'de' ? 'Dokument konnte nicht geöffnet werden' : 'Could not open document',
+      );
     }
   };
 
@@ -103,6 +107,9 @@ export default function InventoryListScreen() {
 
     try {
       setErrorMsg(null);
+      if (user?.storeId && !user.storeId.startsWith('store-mock-')) {
+        setActiveStoreId(user.storeId);
+      }
       const data = await inventoryService.getItems();
       setItems(data);
     } catch (err: any) {
@@ -110,11 +117,18 @@ export default function InventoryListScreen() {
     } finally {
       setLoading(false);
     }
-  }, [hasNoStore, t]);
+  }, [hasNoStore, user?.storeId, t]);
 
   useEffect(() => {
     fetchItems();
   }, [fetchItems]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchItems();
+      loadUpperGroups();
+    }, [fetchItems, loadUpperGroups]),
+  );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -381,10 +395,13 @@ export default function InventoryListScreen() {
 
       {/* ── Item List ── */}
       <ScrollView
+        style={styles.listScroll}
         contentContainerStyle={[
           styles.listContent,
           { paddingBottom: insets.bottom + 80 },
         ]}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -495,7 +512,11 @@ export default function InventoryListScreen() {
             <Text style={styles.emptySub}>{t('inventory.emptyStateDesc')}</Text>
             <View style={{ marginTop: Spacing.md, gap: Spacing.sm, width: '100%', maxWidth: 280, alignItems: 'center' }}>
               <Button
-                label="Excel / PDF Katalog importieren"
+                label={
+                  language === 'de'
+                    ? 'Excel / PDF Katalog importieren'
+                    : 'Import Excel / PDF Catalog'
+                }
                 variant="primary"
                 size="md"
                 icon="FileSpreadsheet"
@@ -694,7 +715,9 @@ export default function InventoryListScreen() {
                     ]}
                   >
                     {opt === 'Name'
-                      ? t('common.category')
+                      ? language === 'de'
+                        ? 'Name (A–Z)'
+                        : 'Name (A–Z)'
                       : opt === 'Physical'
                       ? t('inventory.physicalStock')
                       : t('expiration.title')}
@@ -730,7 +753,13 @@ export default function InventoryListScreen() {
             setRecognitionResult(null);
             await Promise.all([fetchItems(), loadUpperGroups()]);
             Alert.alert(
-              res.success ? 'Erfolgreich zugewiesen' : 'Hinweis',
+              res.success
+                ? language === 'de'
+                  ? 'Erfolgreich zugewiesen'
+                  : 'Successfully Assigned'
+                : language === 'de'
+                ? 'Hinweis'
+                : 'Notice',
               res.message,
               [
                 {
@@ -741,7 +770,7 @@ export default function InventoryListScreen() {
                     }
                   },
                 },
-              ]
+              ],
             );
           }}
         />
@@ -792,8 +821,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.neutral.borderLight,
     paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm,
     paddingBottom: Spacing.sm,
     gap: Spacing.sm,
+    zIndex: 3,
   },
   searchRow: {
     flexDirection: 'row',
@@ -829,6 +860,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   horizontalScroll: {
+    flexGrow: 0,
     marginHorizontal: -Spacing.lg,
   },
   chipsScrollContainer: {
@@ -910,6 +942,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.neutral.card,
     borderBottomWidth: 1,
     borderBottomColor: Colors.neutral.borderLight,
+    zIndex: 2,
   },
   summaryLeft: {
     flexDirection: 'row',
@@ -938,8 +971,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.warning.dark,
   },
+  listScroll: {
+    flex: 1,
+  },
   listContent: {
-    padding: Spacing.lg,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.md,
     gap: Spacing.md,
   },
   itemCard: {
@@ -994,7 +1031,7 @@ const styles = StyleSheet.create({
   emptyState: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 60,
+    paddingVertical: Spacing.xxl,
     gap: Spacing.sm,
   },
   emptyIconCircle: {
