@@ -26,6 +26,21 @@ on:
         required: true
         type: boolean
         default: true
+      wait_for_build:
+        description: 'Wait for EAS cloud build to finish in GitHub Actions'
+        required: false
+        type: boolean
+        default: false
+      clear_cache:
+        description: 'Clear EAS build cache before building'
+        required: false
+        type: boolean
+        default: false
+      what_to_test:
+        description: 'Optional TestFlight "What to Test" notes (iOS only)'
+        required: false
+        type: string
+        default: ''
   push:
     tags:
       - 'v*.*.*'
@@ -45,7 +60,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install Root Dependencies
@@ -70,10 +85,19 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Verify Required Expo Secret
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Missing GitHub Secret EXPO_TOKEN. Add it in Repository Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Setup EAS CLI
@@ -91,42 +115,141 @@ jobs:
           CREDENTIALS_JSON: ${{ secrets.CREDENTIALS_JSON }}
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
         run: |
           mkdir -p docs/certificates
 
           if [ -n "$CREDENTIALS_BUNDLE_BASE64" ]; then
             echo "Unpacking credentials bundle from CREDENTIALS_BUNDLE_BASE64..."
-            echo "$CREDENTIALS_BUNDLE_BASE64" | base64 --decode | tar -xzf -
+            printf '%s' "$CREDENTIALS_BUNDLE_BASE64" | tr -d '\r\n' | base64 --decode | tar -xzf -
             echo "Bundle unpacked successfully."
           fi
 
           if [ -n "$CREDENTIALS_JSON" ]; then
-            echo "$CREDENTIALS_JSON" > credentials.json
+            printf '%s\n' "$CREDENTIALS_JSON" > credentials.json
           fi
 
           if [ -n "$ASC_API_KEY_P8" ]; then
-            echo "$ASC_API_KEY_P8" > docs/certificates/AuthKey_NC23V7MVKY.p8
+            if printf '%s' "$ASC_API_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
+              printf '%s\n' "$ASC_API_KEY_P8" > docs/certificates/AuthKey_NC23V7MVKY.p8
+            else
+              printf '%s' "$ASC_API_KEY_P8" | tr -d '\r\n' | base64 --decode > docs/certificates/AuthKey_NC23V7MVKY.p8
+            fi
           fi
 
           if [ -n "$IOS_DIST_CERT_P12_BASE64" ]; then
-            echo "$IOS_DIST_CERT_P12_BASE64" | base64 --decode > docs/certificates/Zertifikate.p12
+            printf '%s' "$IOS_DIST_CERT_P12_BASE64" | tr -d '\r\n' | base64 --decode > docs/certificates/Zertifikate.p12
           fi
 
           if [ -n "$IOS_PROVISIONING_PROFILE_BASE64" ]; then
-            echo "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > docs/certificates/stockpulsetf.mobileprovision
+            printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | tr -d '\r\n' | base64 --decode > docs/certificates/stockpulsetf.mobileprovision
           fi
 
-      - name: Trigger EAS Build
+          if [ ! -s credentials.json ] && [ -s docs/certificates/Zertifikate.p12 ] && [ -s docs/certificates/stockpulsetf.mobileprovision ] && [ -n "$IOS_DIST_CERT_PASSWORD" ]; then
+            echo "Generating credentials.json from individual iOS certificate secrets..."
+            node -e '
+              const fs = require("fs");
+              const cfg = {
+                ios: {
+                  provisioningProfilePath: "./docs/certificates/stockpulsetf.mobileprovision",
+                  distributionCertificate: {
+                    path: "./docs/certificates/Zertifikate.p12",
+                    password: process.env.IOS_DIST_CERT_PASSWORD,
+                  },
+                },
+              };
+              fs.writeFileSync("credentials.json", JSON.stringify(cfg, null, 2));
+            '
+          fi
+
+      - name: Validate iOS Local Credentials
+        env:
+          PLATFORM: ${{ github.event.inputs.platform || 'ios' }}
+          PROFILE: ${{ github.event.inputs.profile || 'production:local' }}
+          AUTO_SUBMIT: ${{ github.event_name == 'push' && 'true' || github.event.inputs.auto_submit }}
         run: |
-          PLATFORM="${{ github.event.inputs.platform || 'ios' }}"
-          PROFILE="${{ github.event.inputs.profile || 'production:local' }}"
-          AUTO_SUBMIT="${{ github.event.inputs.auto_submit || (github.event_name == 'push') }}"
+          if [ "$PROFILE" = "production:local" ] && { [ "$PLATFORM" = "ios" ] || [ "$PLATFORM" = "all" ]; }; then
+            if [ ! -s credentials.json ]; then
+              echo "::error::Missing credentials.json for production:local iOS build. Configure CREDENTIALS_BUNDLE_BASE64, or CREDENTIALS_JSON + cert secrets, or IOS_DIST_CERT_P12_BASE64 + IOS_PROVISIONING_PROFILE_BASE64 + IOS_DIST_CERT_PASSWORD."
+              exit 1
+            fi
 
-          EXTRA_FLAGS=""
-          if [ "$AUTO_SUBMIT" = "true" ]; then
-            EXTRA_FLAGS="--auto-submit"
+            node -e '
+              const fs = require("fs");
+              const cp = require("child_process");
+              const creds = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+              const ios = creds.ios || {};
+              const certPath = ios.distributionCertificate?.path;
+              const certPassword = ios.distributionCertificate?.password;
+              const profilePath = ios.provisioningProfilePath;
+
+              if (!certPath || !fs.existsSync(certPath) || fs.statSync(certPath).size === 0) {
+                console.error("::error::Missing iOS distribution certificate file at " + certPath);
+                process.exit(1);
+              }
+              if (!profilePath || !fs.existsSync(profilePath) || fs.statSync(profilePath).size === 0) {
+                console.error("::error::Missing iOS provisioning profile file at " + profilePath);
+                process.exit(1);
+              }
+              if (typeof certPassword !== "string") {
+                console.error("::error::Missing distributionCertificate.password in credentials.json");
+                process.exit(1);
+              }
+
+              let verify = cp.spawnSync(
+                "openssl",
+                ["pkcs12", "-in", certPath, "-noout", "-legacy", "-passin", "env:P12_PASS"],
+                { env: { ...process.env, P12_PASS: certPassword }, encoding: "utf8" }
+              );
+              if (verify.status !== 0 && /legacy|provider|unrecognized/i.test(verify.stderr || "")) {
+                verify = cp.spawnSync(
+                  "openssl",
+                  ["pkcs12", "-in", certPath, "-noout", "-passin", "env:P12_PASS"],
+                  { env: { ...process.env, P12_PASS: certPassword }, encoding: "utf8" }
+                );
+              }
+              if (verify.status !== 0) {
+                console.error("::error::iOS .p12 certificate password validation failed: " + (verify.stderr || verify.stdout));
+                process.exit(1);
+              }
+              console.log("Verified iOS .p12 certificate and provisioning profile.");
+            '
+
+            if [ "$AUTO_SUBMIT" = "true" ] && [ ! -s docs/certificates/AuthKey_NC23V7MVKY.p8 ]; then
+              echo "::error::Missing docs/certificates/AuthKey_NC23V7MVKY.p8 for TestFlight auto-submit. Set GitHub Secret ASC_API_KEY_P8 (or include it in CREDENTIALS_BUNDLE_BASE64)."
+              exit 1
+            fi
           fi
 
-          echo "Starting EAS Build for platform: $PLATFORM with profile: $PROFILE (Auto-submit: $AUTO_SUBMIT)"
-          npx eas-cli build --platform "$PLATFORM" --profile "$PROFILE" --non-interactive $EXTRA_FLAGS
+      - name: Trigger EAS Build & TestFlight Submit
+        env:
+          PLATFORM: ${{ github.event.inputs.platform || 'ios' }}
+          PROFILE: ${{ github.event.inputs.profile || 'production:local' }}
+          AUTO_SUBMIT: ${{ github.event_name == 'push' && 'true' || github.event.inputs.auto_submit }}
+          WAIT_FOR_BUILD: ${{ github.event.inputs.wait_for_build || 'false' }}
+          CLEAR_CACHE: ${{ github.event.inputs.clear_cache || 'false' }}
+          WHAT_TO_TEST: ${{ github.event.inputs.what_to_test || '' }}
+        run: |
+          ARGS=(--platform "$PLATFORM" --profile "$PROFILE" --non-interactive)
+
+          if [ "$AUTO_SUBMIT" = "true" ]; then
+            ARGS+=(--auto-submit)
+          fi
+
+          if [ "$WAIT_FOR_BUILD" = "true" ]; then
+            ARGS+=(--wait)
+          else
+            ARGS+=(--no-wait)
+          fi
+
+          if [ "$CLEAR_CACHE" = "true" ]; then
+            ARGS+=(--clear-cache)
+          fi
+
+          if [ -n "$WHAT_TO_TEST" ] && [ "$AUTO_SUBMIT" = "true" ] && [ "$PLATFORM" = "ios" ]; then
+            ARGS+=(--what-to-test "$WHAT_TO_TEST")
+          fi
+
+          echo "Starting EAS Build (platform=$PLATFORM, profile=$PROFILE, auto_submit=$AUTO_SUBMIT, wait=$WAIT_FOR_BUILD)"
+          eas build "${ARGS[@]}"
