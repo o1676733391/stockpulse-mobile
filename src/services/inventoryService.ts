@@ -133,22 +133,38 @@ export function normalizeInventoryItem(raw: any): InventoryItem {
     ? raw.categories[0]?.name
     : raw.categories?.name;
 
+  const physicalStock = Number(raw.physicalStock ?? raw.physical_stock ?? 0);
+  const theoreticalStock = Number(raw.theoreticalStock ?? raw.theoretical_stock ?? 0);
+  const targetStock = Number(raw.targetStock ?? raw.target_stock ?? 0);
+  const safetyStock = Number(raw.safetyStock ?? raw.safety_stock ?? 0);
+
+  let status: InventoryItem['status'] = raw.status || 'healthy';
+  if (targetStock <= 0 && status === 'overstock') {
+    if (physicalStock <= 0) {
+      status = 'critical';
+    } else if (safetyStock > 0 && physicalStock < safetyStock) {
+      status = 'low';
+    } else {
+      status = 'healthy';
+    }
+  }
+
   return {
     id: raw.id,
     name: raw.name || '',
     sku: raw.sku || '',
     category: raw.category || raw.categoryName || categoryFromJoin || 'General',
     unit: raw.unit || 'pcs',
-    physicalStock: Number(raw.physicalStock ?? raw.physical_stock ?? 0),
-    theoreticalStock: Number(raw.theoreticalStock ?? raw.theoretical_stock ?? 0),
-    targetStock: Number(raw.targetStock ?? raw.target_stock ?? 0),
-    safetyStock: Number(raw.safetyStock ?? raw.safety_stock ?? 0),
+    physicalStock,
+    theoreticalStock,
+    targetStock,
+    safetyStock,
     costPerUnit: Number(raw.costPerUnit ?? raw.cost_per_unit ?? 0),
     supplierId: raw.supplierId || raw.supplier_id || '',
     storageArea: raw.storageArea || raw.storage_area || undefined,
     shelfLifeDays: raw.shelfLifeDays ?? raw.shelf_life_days ?? undefined,
     barcode: raw.barcode || undefined,
-    status: raw.status || 'healthy',
+    status,
     batches,
     transactions,
   };
@@ -552,6 +568,7 @@ export class RealInventoryService implements IInventoryService {
       targetStock: Math.max(0, Number(item.targetStock ?? 0)),
       safetyStock: Math.max(0, Number(item.safetyStock ?? 0)),
       costPerUnit: Math.max(0, Number(item.costPerUnit ?? 0)),
+      physicalStock: initialStock,
     };
 
     if (isValidUuid((item as any).categoryId)) {

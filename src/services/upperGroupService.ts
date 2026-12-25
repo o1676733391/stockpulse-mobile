@@ -422,7 +422,7 @@ class UpperGroupService {
       return existing;
     }
 
-    const id = `custom_${domain}_${Date.now()}`;
+    const id = `custom_${domain}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newGroup: UpperGroupDefinition = {
       id,
       domain,

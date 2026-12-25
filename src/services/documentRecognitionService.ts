@@ -1,4 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
+import { Platform } from 'react-native';
 import { InventoryItem } from '@/types/inventory';
 import { Invoice } from '@/types/invoices';
 import {
@@ -7,6 +8,10 @@ import {
   calculateNetQuantity,
   detectAmountBasis,
 } from '@/utils/netGrossCalculator';
+import {
+  parsePdfInventoryDocument,
+  parseXlsxInventoryDocument,
+} from '@/utils/pdfTableParser';
 import { apiClient } from './apiClient';
 import { customUnitService } from './customUnitService';
 import { deliveryNoteService } from './deliveryNoteService';
@@ -84,8 +89,10 @@ export interface DocumentRecognitionResult {
   // Inventory/UpperGroup specific
   detectedUpperGroups?: string[];
   rawTextPreview?: string;
-  /** True when previewItems came from real file content (OCR or CSV parsing) rather than template previews */
+  /** True when previewItems came from real file content (OCR, PDF, XLSX, or CSV parsing) rather than template previews */
   extractedFromContent?: boolean;
+  /** Set when real content extraction failed so the UI warns instead of importing fake demo items */
+  extractionError?: string;
 }
 
 export interface AutoAssignmentExecutionResult {
@@ -445,6 +452,21 @@ export function reclassifyDocument(
     };
   }
 
+  if (recognition.extractionError && !recognition.extractedFromContent) {
+    return {
+      ...rebuilt,
+      confidence: 0,
+      subtotal: undefined,
+      taxAmount: undefined,
+      totalGross: undefined,
+      itemsCount: 0,
+      previewItems: [],
+      detectedUpperGroups: [],
+      extractedFromContent: false,
+      extractionError: recognition.extractionError,
+    };
+  }
+
   return rebuilt;
 }
 
@@ -632,20 +654,33 @@ async function countItemsIntoInventoryNet(
 
     if (match) {
       const delta = mode === 'set' ? netQty - Number(match.physicalStock || 0) : netQty;
-      if (delta === 0) {
-        counted++;
-        continue;
-      }
       try {
-        await inventoryService.adjustStock(
-          match.id,
-          delta,
-          reasonLabel,
-          `${mode === 'set' ? 'Inventory count sync' : 'Auto-counted'} from ${recognition.documentNumber || recognition.fileName} (NET)`,
-        );
+        if (delta !== 0) {
+          await inventoryService.adjustStock(
+            match.id,
+            delta,
+            reasonLabel,
+            `${mode === 'set' ? 'Inventory count sync' : 'Auto-counted'} from ${recognition.documentNumber || recognition.fileName} (NET)`,
+          );
+        }
+        if (mode === 'set') {
+          const updatePayload: Partial<InventoryItem> = {};
+          if (netUnitPrice > 0 && netUnitPrice !== match.costPerUnit) {
+            updatePayload.costPerUnit = netUnitPrice;
+          }
+          if (pi.category && pi.category !== match.category) {
+            updatePayload.category = pi.category;
+          }
+          if (pi.unit && pi.unit !== match.unit) {
+            updatePayload.unit = pi.unit;
+          }
+          if (Object.keys(updatePayload).length > 0) {
+            await inventoryService.updateItem(match.id, updatePayload).catch(() => {});
+          }
+        }
         counted++;
-      } catch {
-        // Non-blocking
+      } catch (err) {
+        console.warn('[documentRecognitionService] Failed to sync existing item:', pi.name, err);
       }
     } else {
       try {
@@ -663,8 +698,8 @@ async function countItemsIntoInventoryNet(
           status: netQty > 0 ? 'healthy' : 'critical',
         });
         counted++;
-      } catch {
-        // Non-blocking
+      } catch (err) {
+        console.warn('[documentRecognitionService] Failed to create item:', pi.name, err);
       }
     }
   }
@@ -684,6 +719,20 @@ export async function applyDocumentAutoAssignment(
   const isDe = currentLang === 'de';
 
   try {
+    if (!recognition.previewItems || recognition.previewItems.length === 0) {
+      return {
+        success: false,
+        category: recognition.category,
+        targetRoute: target,
+        importedItemsCount: 0,
+        message:
+          recognition.extractionError ||
+          (isDe
+            ? 'Keine Positionen zum Übernehmen erkannt. Bitte prüfen Sie die Datei.'
+            : 'No items detected to import. Please check the uploaded file.'),
+      };
+    }
+
     // 1. Assigning to Inventory Count or Master Inventory (/stock-count or /inventory/overview) — ALWAYS normalize to NET
     if (
       target.includes('/stock-count') ||
@@ -1228,27 +1277,154 @@ function resolveMimeTypeForFile(fileName: string, mimeType?: string): string {
   return 'application/pdf';
 }
 
-async function readFileAsDataUrl(uri: string, targetMimeType: string): Promise<string | null> {
-  try {
-    if (uri.startsWith('data:')) {
-      return uri;
-    }
-    const response = await fetch(uri);
-    const blob = await response.blob();
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
-      reader.readAsDataURL(blob);
-    });
-    if (!dataUrl || !dataUrl.includes(';base64,')) {
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let out = '';
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < len ? bytes[i + 1] : 0;
+    const b2 = i + 2 < len ? bytes[i + 2] : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+    out += BASE64_CHARS[(triplet >> 18) & 63];
+    out += BASE64_CHARS[(triplet >> 12) & 63];
+    out += i + 1 < len ? BASE64_CHARS[(triplet >> 6) & 63] : '=';
+    out += i + 2 < len ? BASE64_CHARS[triplet & 63] : '=';
+  }
+  return out;
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const clean = b64.replace(/^data:[^;]+;base64,/i, '').replace(/[\r\n\s]/g, '');
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const byteLen = Math.floor((clean.length * 3) / 4) - padding;
+  const out = new Uint8Array(Math.max(0, byteLen));
+
+  let outIdx = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = BASE64_CHARS.indexOf(clean[i]);
+    const c1 = BASE64_CHARS.indexOf(clean[i + 1]);
+    const c2 = clean[i + 2] === '=' ? 0 : BASE64_CHARS.indexOf(clean[i + 2]);
+    const c3 = clean[i + 3] === '=' ? 0 : BASE64_CHARS.indexOf(clean[i + 3]);
+    if (c0 < 0 || c1 < 0) continue;
+    const triplet = (c0 << 18) | (c1 << 12) | ((c2 < 0 ? 0 : c2) << 6) | (c3 < 0 ? 0 : c3);
+    if (outIdx < byteLen) out[outIdx++] = (triplet >> 16) & 0xff;
+    if (outIdx < byteLen) out[outIdx++] = (triplet >> 8) & 0xff;
+    if (outIdx < byteLen) out[outIdx++] = triplet & 0xff;
+  }
+  return out;
+}
+
+async function readFileBytes(uri: string): Promise<Uint8Array | null> {
+  if (!uri) return null;
+
+  if (uri.startsWith('data:')) {
+    try {
+      return base64ToBytes(uri);
+    } catch {
       return null;
     }
-    // Ensure PDFs/images carry their real MIME type instead of application/octet-stream
-    return dataUrl.replace(
-      /^data:[^;]*;base64,/i,
-      `data:${targetMimeType};base64,`,
-    );
+  }
+
+  // 1. Native iOS / Android: use expo-file-system (handles file:// spaces & content:// URIs reliably)
+  if (Platform.OS !== 'web') {
+    try {
+      const fsModern = require('expo-file-system');
+      if (fsModern?.File) {
+        const fileObj = new fsModern.File(uri);
+        if (typeof fileObj.bytes === 'function') {
+          const bytes = await fileObj.bytes();
+          if (bytes && bytes.length > 0) {
+            return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          }
+        }
+        if (typeof fileObj.base64 === 'function') {
+          const b64 = await fileObj.base64();
+          if (b64) return base64ToBytes(b64);
+        }
+      }
+    } catch {
+      // Try legacy expo-file-system next
+    }
+
+    try {
+      const fsLegacy = require('expo-file-system/legacy');
+      if (typeof fsLegacy?.readAsStringAsync === 'function') {
+        const b64 = await fsLegacy.readAsStringAsync(uri, {
+          encoding: fsLegacy.EncodingType?.Base64 || 'base64',
+        });
+        if (b64) return base64ToBytes(b64);
+      }
+    } catch {
+      // Fall through to XHR / fetch
+    }
+  }
+
+  // 2. XMLHttpRequest arraybuffer (reliable fallback on React Native & Web)
+  try {
+    const arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', uri, true);
+      xhr.responseType = 'arraybuffer';
+      xhr.onload = () => {
+        if (xhr.response && (xhr.status === 200 || xhr.status === 0)) {
+          resolve(xhr.response as ArrayBuffer);
+        } else {
+          reject(new Error(`XHR failed with status ${xhr.status}`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('XHR network error'));
+      xhr.send();
+    });
+    if (arrayBuffer && arrayBuffer.byteLength > 0) {
+      return new Uint8Array(arrayBuffer);
+    }
+  } catch {
+    // Fall through to fetch
+  }
+
+  // 3. Standard fetch fallback
+  try {
+    const response = await fetch(uri);
+    if (typeof response.arrayBuffer === 'function') {
+      const ab = await response.arrayBuffer();
+      if (ab && ab.byteLength > 0) return new Uint8Array(ab);
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+function decodeTextBytes(bytes: Uint8Array): string {
+  try {
+    if (typeof TextDecoder !== 'undefined') {
+      return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    }
+  } catch {
+    // Fall back to latin1
+  }
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += String.fromCharCode(bytes[i]);
+  }
+  return out;
+}
+
+async function readFileAsDataUrl(
+  uri: string,
+  targetMimeType: string,
+  preloadedBytes?: Uint8Array | null,
+): Promise<string | null> {
+  try {
+    if (uri.startsWith('data:')) {
+      return uri.replace(/^data:[^;]*;base64,/i, `data:${targetMimeType};base64,`);
+    }
+    const bytes = preloadedBytes || (await readFileBytes(uri));
+    if (!bytes || bytes.length === 0) return null;
+    return `data:${targetMimeType};base64,${bytesToBase64(bytes)}`;
   } catch {
     return null;
   }
@@ -1265,10 +1441,11 @@ function mapCategoryToOcrDocumentType(category: RecognizedDocumentCategory): str
 async function tryExtractViaBackendOcr(
   file: { name: string; uri: string; mimeType?: string; size?: number },
   base: DocumentRecognitionResult,
+  preloadedBytes?: Uint8Array | null,
 ): Promise<DocumentRecognitionResult | null> {
   try {
     const resolvedMime = resolveMimeTypeForFile(file.name, file.mimeType);
-    const dataUrl = await readFileAsDataUrl(file.uri, resolvedMime);
+    const dataUrl = await readFileAsDataUrl(file.uri, resolvedMime, preloadedBytes);
     if (!dataUrl) return null;
 
     const preferredDocType = mapCategoryToOcrDocumentType(base.category);
@@ -1276,25 +1453,41 @@ async function tryExtractViaBackendOcr(
 
     let scanRes: { documentId: string; status: string } | null = null;
     try {
-      scanRes = await apiClient.post<{ documentId: string; status: string }>('/ocr/scan', {
-        documentType: preferredDocType,
-        storagePath: `uploads/${safeFileName}`,
-        imageBase64: dataUrl,
-        autoCountInventory: false,
-      });
-    } catch (scanErr: any) {
-      const msg = String(scanErr?.message || '');
-      // Backward compatibility: if deployed server does not yet allow inventory_count/inventory_catalog enum
-      if (
-        (preferredDocType === 'inventory_count' || preferredDocType === 'inventory_catalog') &&
-        (msg.includes('validation') || msg.includes('documentType'))
-      ) {
-        scanRes = await apiClient.post<{ documentId: string; status: string }>('/ocr/scan', {
-          documentType: 'goods_receipt',
+      scanRes = await apiClient.post<{ documentId: string; status: string }>(
+        '/ocr/scan',
+        {
+          documentType: preferredDocType,
           storagePath: `uploads/${safeFileName}`,
           imageBase64: dataUrl,
           autoCountInventory: false,
-        });
+        },
+        { timeoutMs: 45000 },
+      );
+    } catch (scanErr: any) {
+      const status = Number(scanErr?.status || 0);
+      const msg = String(scanErr?.message || '').toLowerCase();
+      // Backward compatibility: older deployed backend rejects inventory_count/inventory_catalog
+      // and rejects non-whitelisted autoCountInventory with HTTP 400
+      if (
+        status === 400 ||
+        msg.includes('validation') ||
+        msg.includes('documenttype') ||
+        msg.includes('autocountinventory') ||
+        msg.includes('should not exist')
+      ) {
+        const compatDocType =
+          preferredDocType === 'inventory_count' || preferredDocType === 'inventory_catalog'
+            ? 'goods_receipt'
+            : preferredDocType;
+        scanRes = await apiClient.post<{ documentId: string; status: string }>(
+          '/ocr/scan',
+          {
+            documentType: compatDocType,
+            storagePath: `uploads/${safeFileName}`,
+            imageBase64: dataUrl,
+          },
+          { timeoutMs: 45000 },
+        );
       } else {
         throw scanErr;
       }
@@ -1331,7 +1524,7 @@ async function tryExtractViaBackendOcr(
         weightBasis?: 'net' | 'gross';
         tareWeight?: number;
       }>;
-    }>(`/ocr/documents/${scanRes.documentId}`);
+    }>(`/ocr/documents/${scanRes.documentId}`, { timeoutMs: 30000 });
 
     const lines = Array.isArray(detail?.extractedLines) ? detail.extractedLines : [];
     const docNum = detail?.metadata?.documentNumber || '';
@@ -1378,14 +1571,15 @@ async function tryExtractViaBackendOcr(
       confidence:
         typeof detail.overallConfidence === 'number' ? detail.overallConfidence : base.confidence,
     });
-  } catch {
+  } catch (err) {
+    console.warn('[documentRecognitionService] Backend OCR extraction failed:', err);
     return null;
   }
 }
 
 /**
  * Universal document picker allowing PDF, Excel (XLSX, XLS), CSV and Images,
- * followed by automatic AI & rule-based recognition (with real content extraction for CSV/PDF/Images).
+ * followed by automatic AI & rule-based recognition (with real content extraction for CSV/XLSX/PDF/Images).
  */
 export async function pickAndRecognizeDocument(
   options?: DocumentRecognitionOptions,
@@ -1415,12 +1609,12 @@ export async function pickAndRecognizeDocument(
     };
 
     const baseRecognition = classifyAndParseDocument(pickedFile, options);
+    const fileBytes = file.uri ? await readFileBytes(file.uri) : null;
 
     // 1. Direct client-side parsing for CSV files
-    if (baseRecognition.format === 'csv' && file.uri) {
+    if (baseRecognition.format === 'csv' && fileBytes) {
       try {
-        const res = await fetch(file.uri);
-        const text = await res.text();
+        const text = decodeTextBytes(fileBytes);
         const parsed = parseDelimitedInventoryText(text);
         if (parsed && parsed.items.length > 0) {
           return hydrateRecognitionWithExtractedItems(baseRecognition, {
@@ -1429,16 +1623,62 @@ export async function pickAndRecognizeDocument(
           });
         }
       } catch {
-        // Fall back to base classification preview
+        // Fall through
       }
     }
 
-    // 2. Real backend multimodal OCR extraction for PDFs and images
+    // 2. Direct client-side parsing for Excel (.xlsx) files
+    if (baseRecognition.format === 'xlsx' && fileBytes) {
+      const parsedXlsx = parseXlsxInventoryDocument(fileBytes);
+      if (parsedXlsx && parsedXlsx.items.length > 0) {
+        return hydrateRecognitionWithExtractedItems(baseRecognition, {
+          items: parsedXlsx.items,
+          currency: parsedXlsx.currency,
+          documentDate: parsedXlsx.documentDate,
+        });
+      }
+    }
+
+    // 3. Direct client-side coordinate-aware table extraction for text-based PDFs
+    // (works instantly & offline for Excel/ERP/Numbers PDF exports like UNO Inventur3)
+    if (baseRecognition.format === 'pdf' && fileBytes) {
+      const parsedPdf = parsePdfInventoryDocument(fileBytes);
+      if (parsedPdf && parsedPdf.items.length > 0) {
+        return hydrateRecognitionWithExtractedItems(baseRecognition, {
+          items: parsedPdf.items,
+          currency: parsedPdf.currency,
+          documentDate: parsedPdf.documentDate,
+          partnerName: parsedPdf.partnerName || baseRecognition.partnerName,
+        });
+      }
+    }
+
+    // 4. Backend multimodal OCR extraction for scanned/image PDFs and photos
     if ((baseRecognition.format === 'pdf' || baseRecognition.format === 'image') && file.uri) {
-      const ocrExtracted = await tryExtractViaBackendOcr(pickedFile, baseRecognition);
+      const ocrExtracted = await tryExtractViaBackendOcr(pickedFile, baseRecognition, fileBytes);
       if (ocrExtracted) {
         return ocrExtracted;
       }
+    }
+
+    // 5. Never silently return hardcoded demo items when real extraction fails in production/staging
+    if (!apiClient.isFallbackEnabled()) {
+      const currentLang = i18n ? i18n.getLanguage() : 'de';
+      const isDe = currentLang === 'de';
+      return {
+        ...baseRecognition,
+        confidence: 0,
+        subtotal: undefined,
+        taxAmount: undefined,
+        totalGross: undefined,
+        itemsCount: 0,
+        previewItems: [],
+        detectedUpperGroups: [],
+        extractedFromContent: false,
+        extractionError: isDe
+          ? 'Aus dieser Datei konnten keine Artikelpositionen ausgelesen werden. Bitte prüfen Sie, ob die PDF/CSV/Excel-Datei lesbaren Text enthält oder eine Serververbindung für gescannte Dokumente besteht.'
+          : 'No line items could be extracted from this file. Please ensure the PDF/CSV/Excel file contains readable text or check your server connection for scanned documents.',
+      };
     }
 
     return baseRecognition;

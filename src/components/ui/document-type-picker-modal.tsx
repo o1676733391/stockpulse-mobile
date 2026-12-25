@@ -86,6 +86,7 @@ export function DocumentTypePickerModal({
   };
 
   return (
+    <>
     <Modal
       visible={visible}
       transparent
@@ -255,8 +256,9 @@ export function DocumentTypePickerModal({
           </View>
         </Pressable>
       </Pressable>
+    </Modal>
 
-      {/* Auto-Recognition Modal */}
+      {/* Auto-Recognition Modal (rendered outside outer Modal so onClose does not unmount it) */}
       {recognitionResult && (
         <DocumentRecognitionModal
           visible={Boolean(recognitionResult)}
@@ -277,7 +279,7 @@ export function DocumentTypePickerModal({
           }}
         />
       )}
-    </Modal>
+    </>
   );
 }
 

@@ -70,8 +70,11 @@ export default function InventoryListScreen() {
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupType, setNewGroupType] = useState<'drinks' | 'food'>('drinks');
   const [recognitionResult, setRecognitionResult] = useState<DocumentRecognitionResult | null>(null);
+  const [importingDoc, setImportingDoc] = useState(false);
 
   const handlePickDocument = async () => {
+    if (importingDoc) return;
+    setImportingDoc(true);
     try {
       const result = await pickAndRecognizeDocument({ sourceContext: 'inventory' });
       if (result) {
@@ -82,6 +85,8 @@ export default function InventoryListScreen() {
         language === 'de' ? 'Fehler' : 'Error',
         language === 'de' ? 'Dokument konnte nicht geöffnet werden' : 'Could not open document',
       );
+    } finally {
+      setImportingDoc(false);
     }
   };
 
@@ -234,10 +239,15 @@ export default function InventoryListScreen() {
           <View style={styles.headerActions}>
             <Pressable
               onPress={handlePickDocument}
+              disabled={importingDoc}
               style={({ pressed }) => [styles.importHeaderBtn, pressed && styles.pressed]}
               accessibilityLabel="Excel oder PDF importieren"
             >
-              <VectorIcon name="FileSpreadsheet" size={15} color="#059669" />
+              {importingDoc ? (
+                <ActivityIndicator size="small" color="#059669" />
+              ) : (
+                <VectorIcon name="FileSpreadsheet" size={15} color="#059669" />
+              )}
             </Pressable>
             <Pressable
               onPress={() => setShowUpperGroupModal(true)}

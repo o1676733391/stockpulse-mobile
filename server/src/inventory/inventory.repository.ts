@@ -425,7 +425,7 @@ export class InventoryRepository implements IInventoryRepository {
       status = 'critical';
     } else if (physicalStock < newSafetyStock) {
       status = 'low';
-    } else if (physicalStock > newTargetStock * 1.5) {
+    } else if (newTargetStock > 0 && physicalStock > newTargetStock * 1.5) {
       status = 'overstock';
     } else {
       status = 'healthy';
@@ -561,7 +561,7 @@ export class InventoryRepository implements IInventoryRepository {
       status = 'critical';
     } else if (newStock < currentItem.safetyStock) {
       status = 'low';
-    } else if (newStock > currentItem.targetStock * 1.5) {
+    } else if (currentItem.targetStock > 0 && newStock > currentItem.targetStock * 1.5) {
       status = 'overstock';
     }
 

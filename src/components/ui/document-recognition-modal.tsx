@@ -184,30 +184,50 @@ export function DocumentRecognitionModal({
             contentInsetAdjustmentBehavior="never"
           >
             {/* Automatic Recognition Banner */}
-            <View style={styles.recognitionBanner}>
-              <View style={styles.recognitionBannerTop}>
-                <View style={styles.recognitionBadge}>
-                  <VectorIcon name="CheckCircle2" size={16} color="#059669" strokeWidth={2.5} />
-                  <Text style={styles.recognitionBadgeText}>
-                    {overrideCategory
-                      ? isDe
-                        ? 'Manuell gewählt'
-                        : 'Manually Selected'
-                      : isDe
-                      ? 'Automatisch erkannt'
-                      : 'Auto-Recognized'}
-                  </Text>
+            {effectiveRecognition.extractionError || effectiveRecognition.previewItems.length === 0 ? (
+              <View style={styles.errorBanner}>
+                <View style={styles.recognitionBannerTop}>
+                  <View style={styles.recognitionBadge}>
+                    <VectorIcon name="AlertTriangle" size={16} color="#dc2626" strokeWidth={2.5} />
+                    <Text style={styles.errorBadgeText}>
+                      {isDe ? 'Extraktion fehlgeschlagen' : 'Extraction Failed'}
+                    </Text>
+                  </View>
                 </View>
-                <View style={styles.confidencePill}>
-                  <Text style={styles.confidenceText}>
-                    {Math.round(effectiveRecognition.confidence * 100)} % {isDe ? 'Konfidenz' : 'confidence'}
-                  </Text>
-                </View>
+                <Text style={styles.errorTitle}>{effectiveRecognition.categoryLabel}</Text>
+                <Text style={styles.errorDescription}>
+                  {effectiveRecognition.extractionError ||
+                    (isDe
+                      ? 'Es wurden keine Positionen in dieser Datei erkannt.'
+                      : 'No line items were detected in this file.')}
+                </Text>
               </View>
+            ) : (
+              <View style={styles.recognitionBanner}>
+                <View style={styles.recognitionBannerTop}>
+                  <View style={styles.recognitionBadge}>
+                    <VectorIcon name="CheckCircle2" size={16} color="#059669" strokeWidth={2.5} />
+                    <Text style={styles.recognitionBadgeText}>
+                      {overrideCategory
+                        ? isDe
+                          ? 'Manuell gewählt'
+                          : 'Manually Selected'
+                        : isDe
+                        ? 'Automatisch erkannt'
+                        : 'Auto-Recognized'}
+                    </Text>
+                  </View>
+                  <View style={styles.confidencePill}>
+                    <Text style={styles.confidenceText}>
+                      {Math.round(effectiveRecognition.confidence * 100)} % {isDe ? 'Konfidenz' : 'confidence'}
+                    </Text>
+                  </View>
+                </View>
 
-              <Text style={styles.categoryTitle}>{effectiveRecognition.categoryLabel}</Text>
-              <Text style={styles.categoryDescription}>{effectiveRecognition.targetDescription}</Text>
-            </View>
+                <Text style={styles.categoryTitle}>{effectiveRecognition.categoryLabel}</Text>
+                <Text style={styles.categoryDescription}>{effectiveRecognition.targetDescription}</Text>
+              </View>
+            )}
 
             {/* Target Destination / Document Type Selector */}
             <View style={styles.destinationBox}>
@@ -437,11 +457,11 @@ export function DocumentRecognitionModal({
           >
             <Pressable
               onPress={handleApply}
-              disabled={applying}
+              disabled={applying || effectiveRecognition.previewItems.length === 0}
               style={({ pressed }) => [
                 styles.primaryBtn,
                 pressed && styles.pressed,
-                applying && styles.btnDisabled,
+                (applying || effectiveRecognition.previewItems.length === 0) && styles.btnDisabled,
               ]}
             >
               {applying ? (
@@ -539,6 +559,31 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#bbf7d0',
     marginBottom: Spacing.md,
+  },
+  errorBanner: {
+    backgroundColor: '#fef2f2',
+    borderRadius: Radius.lg,
+    padding: Spacing.md,
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    marginBottom: Spacing.md,
+  },
+  errorBadgeText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#dc2626',
+  },
+  errorTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#7f1d1d',
+    marginTop: 2,
+  },
+  errorDescription: {
+    fontSize: 13,
+    color: '#991b1b',
+    marginTop: 4,
+    lineHeight: 18,
   },
   recognitionBannerTop: {
     flexDirection: 'row',
