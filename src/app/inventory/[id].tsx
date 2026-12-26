@@ -88,46 +88,9 @@ export default function InventoryDetailScreen() {
     }
   }, [id]);
 
-  if (loading) {
-    return (
-      <View style={[styles.screen, { backgroundColor: Colors.neutral.surface, justifyContent: 'center', alignItems: 'center' }]}>
-        <TopBar title={t('common.loading')} showBack />
-        <Text style={{ ...Typography.body, color: Colors.neutral.textSecondary, marginTop: Spacing.xl }}>
-          {t('common.loading')}
-        </Text>
-      </View>
-    );
-  }
-
-  if (errorMsg || !item) {
-    return (
-      <View style={[styles.screen, { backgroundColor: Colors.neutral.surface }]}>
-        <TopBar title={t('common.error')} showBack />
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: Spacing.xl, gap: Spacing.md }}>
-          <VectorIcon name="AlertCircle" size={40} color={Colors.critical.main} />
-          <Text style={{ ...Typography.sectionHeader, color: Colors.critical.dark }}>
-            {errorMsg || t('inventory.notFound', { defaultValue: 'Artikel nicht gefunden' })}
-          </Text>
-          <Pressable
-            onPress={() => router.back()}
-            style={{ paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm, backgroundColor: Colors.brand.primary, borderRadius: Radius.md }}
-          >
-            <Text style={{ ...Typography.body, fontWeight: '700', color: '#FFFFFF' }}>{t('inventory.backToList')}</Text>
-          </Pressable>
-        </View>
-      </View>
-    );
-  }
-
-  const phys = Number(item.physicalStock ?? 0);
-  const theo = Number(item.theoreticalStock ?? 0);
-  const variance = isNaN(phys - theo) ? 0 : phys - theo;
-  const variancePct = theo > 0 ? (variance / theo) * 100 : 0;
-  const recommended = Math.max(0, (Number(item.targetStock) || 0) - phys + (Number(item.safetyStock) || 0));
-
   const trendData = useMemo(() => {
-    const base = Number(item.physicalStock) || 0;
-    const theoVal = Number(item.theoreticalStock) || 0;
+    const base = Number(item?.physicalStock) || 0;
+    const theoVal = Number(item?.theoreticalStock) || 0;
     if (range === '7D') {
       return {
         physical: [
@@ -189,7 +152,46 @@ export default function InventoryDetailScreen() {
       ],
       labels: ['M1', 'M2', 'M3', 'M4', 'Now'],
     };
-  }, [item.physicalStock, item.theoreticalStock, range]);
+  }, [item?.physicalStock, item?.theoreticalStock, range]);
+
+  if (loading) {
+    return (
+      <View style={[styles.screen, { backgroundColor: Colors.neutral.surface }]}>
+        <TopBar title={t('common.loading')} showBack />
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <Text style={{ ...Typography.body, color: Colors.neutral.textSecondary }}>
+            {t('common.loading')}
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (errorMsg || !item) {
+    return (
+      <View style={[styles.screen, { backgroundColor: Colors.neutral.surface }]}>
+        <TopBar title={t('common.error')} showBack />
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: Spacing.xl, gap: Spacing.md }}>
+          <VectorIcon name="AlertCircle" size={40} color={Colors.critical.main} />
+          <Text style={{ ...Typography.sectionHeader, color: Colors.critical.dark }}>
+            {errorMsg || t('inventory.notFound', { defaultValue: 'Artikel nicht gefunden' })}
+          </Text>
+          <Pressable
+            onPress={() => router.back()}
+            style={{ paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm, backgroundColor: Colors.brand.primary, borderRadius: Radius.md }}
+          >
+            <Text style={{ ...Typography.body, fontWeight: '700', color: '#FFFFFF' }}>{t('inventory.backToList')}</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
+  const phys = Number(item.physicalStock ?? 0);
+  const theo = Number(item.theoreticalStock ?? 0);
+  const variance = isNaN(phys - theo) ? 0 : phys - theo;
+  const variancePct = theo > 0 ? (variance / theo) * 100 : 0;
+  const recommended = Math.max(0, (Number(item.targetStock) || 0) - phys + (Number(item.safetyStock) || 0));
 
   const handleDelete = () => {
     if (!item) return;
