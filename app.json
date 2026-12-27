@@ -2,7 +2,7 @@
   "expo": {
     "name": "StockPulse",
     "slug": "stockpulse",
-    "version": "1.0.11",
+    "version": "1.0.12",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "stockpulse",
@@ -72,7 +72,9 @@
         {
           "photosPermission": "Allow StockPulse to access your photo library to import receipt and invoice photos."
         }
-      ]
+      ],
+      "expo-image",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
