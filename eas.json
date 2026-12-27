@@ -11,7 +11,8 @@
         "EXPO_PUBLIC_ENABLE_MOCK_FALLBACK": "false"
       },
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "latest"
       }
     },
     "production:local": {
@@ -22,7 +23,8 @@
         "EXPO_PUBLIC_ENABLE_MOCK_FALLBACK": "false"
       },
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "latest"
       }
     },
     "preview": {
@@ -32,7 +34,8 @@
         "EXPO_PUBLIC_ENABLE_MOCK_FALLBACK": "false"
       },
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "latest"
       }
     },
     "development": {
