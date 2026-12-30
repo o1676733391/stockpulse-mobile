@@ -27,11 +27,17 @@ export class CreateRecipeIngredientDto {
   @IsEnum(['kg', 'g', 'L', 'ml', 'pcs', 'pack', 'box', 'can', 'bottle', 'portion'])
   unit!: UnitOfMeasure;
 
-  @ApiPropertyOptional({ example: 2.0, description: 'Waste / prep loss percentage (0-100)' })
+  @ApiPropertyOptional({ example: 2.0, description: 'Waste / prep shrinkage percentage (0-100)' })
   @IsOptional()
   @IsNumber()
   @Min(0)
   wastePercentage?: number;
+
+  @ApiPropertyOptional({ example: 15.0, description: 'Cooking loss percentage during roasting/boiling/grilling (0-100)' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  cookingLossPercentage?: number;
 }
 
 export class CreateRecipeDto {
@@ -170,6 +176,9 @@ export class RecipeIngredientResponseDto {
 
   @ApiProperty({ example: 2.0 })
   wastePercentage!: number;
+
+  @ApiPropertyOptional({ example: 15.0 })
+  cookingLossPercentage?: number;
 
   @ApiProperty({ example: 1.25 })
   costPerUnit!: number;

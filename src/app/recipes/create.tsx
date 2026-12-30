@@ -5,6 +5,7 @@ import { VectorIcon } from '@/components/ui/icons';
 import { TopBar } from '@/components/ui/top-bar';
 import { Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useI18n } from '@/i18n/I18nContext';
+import { customUnitService } from '@/services/customUnitService';
 import { inventoryService } from '@/services/inventoryService';
 import {
   FOOD_CATEGORIES,
@@ -13,6 +14,10 @@ import {
 } from '@/services/recipeService';
 import { UpperGroup, upperGroupService } from '@/services/upperGroupService';
 import { InventoryItem } from '@/types/inventory';
+import {
+  convertUnitQuantity,
+  RECIPE_STANDARD_UNITS,
+} from '@/utils/unitConversion';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -31,8 +36,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const UNITS = ['kg', 'g', 'L', 'ml', 'pcs', 'can', 'bottle', 'pack'] as const;
-
 interface DraftIngredient {
   id: string;
   itemId: string;
@@ -40,7 +43,9 @@ interface DraftIngredient {
   itemSku: string;
   quantity: string;
   unit: string;
+  inventoryUnit: string;
   wastePercentage: string;
+  cookingLossPercentage: string;
   costPerUnit: number;
   availableStock: number;
 }
@@ -70,6 +75,8 @@ export default function CreateRecipeScreen() {
   const [customGroupInput, setCustomGroupInput] = useState('');
   const [customUpperGroups, setCustomUpperGroups] = useState<UpperGroup[]>([]);
   const [pickerTargetRowId, setPickerTargetRowId] = useState<string | null>(null);
+  const [unitPickerRowId, setUnitPickerRowId] = useState<string | null>(null);
+  const [availableUnits, setAvailableUnits] = useState<string[]>([...RECIPE_STANDARD_UNITS]);
   const [pendingNewMaterialRowId, setPendingNewMaterialRowId] = useState<string | null>(null);
   const [pickerRowWasNew, setPickerRowWasNew] = useState(false);
   const [showAddRawMaterialModal, setShowAddRawMaterialModal] = useState(false);
@@ -79,6 +86,16 @@ export default function CreateRecipeScreen() {
   useEffect(() => {
     upperGroupService.getAllGroups().then(setCustomUpperGroups);
   }, [showCategoryPicker]);
+
+  useEffect(() => {
+    customUnitService
+      .getAllUnits()
+      .then((customList) => {
+        const merged = Array.from(new Set<string>([...RECIPE_STANDARD_UNITS, ...customList]));
+        setAvailableUnits(merged);
+      })
+      .catch(() => {});
+  }, [showAddRawMaterialModal]);
 
   // Load available raw materials from inventory
   useEffect(() => {
@@ -99,7 +116,9 @@ export default function CreateRecipeScreen() {
                   itemSku: '',
                   quantity: '1',
                   unit: 'kg',
+                  inventoryUnit: 'kg',
                   wastePercentage: '0',
+                  cookingLossPercentage: '0',
                   costPerUnit: 0,
                   availableStock: 0,
                 },
@@ -126,13 +145,15 @@ export default function CreateRecipeScreen() {
     );
   }, [inventoryItems, itemSearch]);
 
-  // Estimated Cost / Serving calculation
+  // Estimated Cost / Serving calculation (unit-aware + shrinkage + cooking loss)
   const estimatedCostPerServing = useMemo(() => {
     const yieldNum = Math.max(1, parseFloat(portionYield.replace(',', '.')) || 1);
     const totalIngredientsCost = ingredients.reduce((sum, ing) => {
       const qty = parseFloat(ing.quantity.replace(',', '.')) || 0;
       const waste = parseFloat(ing.wastePercentage.replace(',', '.')) || 0;
-      const effectiveQty = qty * (1 + waste / 100);
+      const cookingLoss = parseFloat(ing.cookingLossPercentage.replace(',', '.')) || 0;
+      const convertedQty = convertUnitQuantity(qty, ing.unit, ing.inventoryUnit || ing.unit);
+      const effectiveQty = convertedQty * (1 + (waste + cookingLoss) / 100);
       return sum + effectiveQty * (ing.costPerUnit || 0);
     }, 0);
     return totalIngredientsCost / yieldNum;
@@ -145,14 +166,17 @@ export default function CreateRecipeScreen() {
 
   // Add draft ingredient row (never auto-duplicate the previous/first item)
   const addIngredientRow = (preselected?: InventoryItem) => {
+    const unitVal = preselected ? preselected.unit || 'kg' : 'kg';
     const newRow: DraftIngredient = {
       id: `ing_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       itemId: preselected ? preselected.id : '',
       itemName: preselected ? preselected.name : '',
       itemSku: preselected ? preselected.sku : '',
       quantity: '1',
-      unit: preselected ? preselected.unit || 'kg' : 'kg',
+      unit: unitVal,
+      inventoryUnit: unitVal,
       wastePercentage: '0',
+      cookingLossPercentage: '0',
       costPerUnit: preselected ? preselected.costPerUnit || 0 : 0,
       availableStock: preselected ? preselected.physicalStock || 0 : 0,
     };
@@ -195,11 +219,13 @@ export default function CreateRecipeScreen() {
   // Handle selection from inventory picker
   const handleSelectInventoryItem = (item: InventoryItem) => {
     if (!pickerTargetRowId) return;
+    const invUnit = item.unit || 'kg';
     updateIngredientRow(pickerTargetRowId, {
       itemId: item.id,
       itemName: item.name,
       itemSku: item.sku,
-      unit: item.unit || 'kg',
+      unit: invUnit,
+      inventoryUnit: invUnit,
       costPerUnit: item.costPerUnit || 0,
       availableStock: item.physicalStock || 0,
     });
@@ -222,11 +248,13 @@ export default function CreateRecipeScreen() {
       null;
 
     if (targetRowId) {
+      const invUnit = newItem.unit || 'kg';
       updateIngredientRow(targetRowId, {
         itemId: newItem.id,
         itemName: newItem.name,
         itemSku: newItem.sku,
-        unit: newItem.unit || 'kg',
+        unit: invUnit,
+        inventoryUnit: invUnit,
         costPerUnit: newItem.costPerUnit || 0,
         availableStock: newItem.physicalStock || 0,
       });
@@ -282,6 +310,7 @@ export default function CreateRecipeScreen() {
           quantity: parseFloat(ing.quantity.replace(',', '.')) || 0,
           unit: ing.unit,
           wastePercentage: parseFloat(ing.wastePercentage.replace(',', '.')) || 0,
+          cookingLossPercentage: parseFloat(ing.cookingLossPercentage.replace(',', '.')) || 0,
         })),
       };
 
@@ -446,35 +475,41 @@ export default function CreateRecipeScreen() {
                   Est. {formatCurrency(estimatedCostPerServing)} / serving
                 </Text>
               </View>
-
-              {/* Add New Raw Material Quick Action */}
-              <Pressable
-                onPress={() => setShowAddRawMaterialModal(true)}
-                style={styles.addRawMaterialBtn}
-              >
-                <VectorIcon name="PackagePlus" size={14} color={Colors.brand.primary} />
-                <Text style={styles.addRawMaterialBtnText} numberOfLines={1}>
-                  {t('recipes.addNewRawMaterial')}
-                </Text>
-              </Pressable>
             </View>
 
-            {/* Sub-banner prompt to add raw material if missing in stock */}
-            <View style={styles.newRawMaterialBanner}>
-              <VectorIcon name="Package" size={15} color={Colors.brand.primary} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.newRawMaterialTitle}>
-                  {t('recipes.addNewRawMaterialSub')}
+            {/* Two Explicitly Selectable Ingredient Source Categories:
+                1. Existing Inventory Product List  |  2. Create a New Product */}
+            <View style={styles.ingredientSourceGrid}>
+              <Pressable
+                onPress={() => {
+                  const emptyRow = ingredients.find((r) => !r.itemId);
+                  if (emptyRow) {
+                    setPickerRowWasNew(false);
+                    setPickerTargetRowId(emptyRow.id);
+                  } else {
+                    addIngredientRow();
+                  }
+                }}
+                style={({ pressed }) => [styles.sourceCategoryCard, pressed && styles.pressed]}
+              >
+                <View style={styles.sourceIconBadge}>
+                  <VectorIcon name="Package" size={16} color={Colors.brand.primary} />
+                </View>
+                <Text style={styles.sourceCategoryTitle} numberOfLines={2}>
+                  {t('recipes.fromInventoryOption', { defaultValue: 'Aus Inventarliste' })}
                 </Text>
-                <Text style={styles.newRawMaterialDesc}>
-                  Create fresh ingredients directly into stock and auto-insert them here.
-                </Text>
-              </View>
+              </Pressable>
+
               <Pressable
                 onPress={() => setShowAddRawMaterialModal(true)}
-                style={styles.bannerActionBtn}
+                style={({ pressed }) => [styles.sourceCategoryCardAlt, pressed && styles.pressed]}
               >
-                <Text style={styles.bannerActionBtnText}>{t('common.add')}</Text>
+                <View style={styles.sourceIconBadgeAlt}>
+                  <VectorIcon name="PackagePlus" size={16} color="#047857" />
+                </View>
+                <Text style={styles.sourceCategoryTitleAlt} numberOfLines={2}>
+                  {t('recipes.createNewProductOption', { defaultValue: 'Neues Produkt anlegen' })}
+                </Text>
               </Pressable>
             </View>
 
@@ -534,41 +569,47 @@ export default function CreateRecipeScreen() {
                           <View style={styles.stockOutOfStockBadge}>
                             <VectorIcon name="AlertCircle" size={12} color={Colors.critical.main} />
                             <Text style={styles.stockOutOfStockText}>
-                              {t('recipes.outOfStock', { unit: ing.unit })}
+                              {t('recipes.outOfStock', { unit: ing.inventoryUnit || ing.unit })}
                             </Text>
                           </View>
                         ) : isLowStock ? (
                           <View style={styles.stockLowStockBadge}>
                             <VectorIcon name="AlertTriangle" size={12} color={Colors.warning.dark} />
                             <Text style={styles.stockLowStockText}>
-                              {t('recipes.lowStock', { qty: formatNumber(stock), unit: ing.unit })}
+                              {t('recipes.lowStock', {
+                                qty: formatNumber(stock),
+                                unit: ing.inventoryUnit || ing.unit,
+                              })}
                             </Text>
                           </View>
                         ) : (
                           <View style={styles.stockInStockBadge}>
                             <VectorIcon name="CheckCircle" size={12} color={Colors.brand.primary} />
                             <Text style={styles.stockInStockText}>
-                              {t('recipes.inStock', { qty: formatNumber(stock), unit: ing.unit })}
+                              {t('recipes.inStock', {
+                                qty: formatNumber(stock),
+                                unit: ing.inventoryUnit || ing.unit,
+                              })}
                             </Text>
                           </View>
                         )}
 
                         {ing.costPerUnit > 0 && (
                           <Text style={styles.unitCostText}>
-                            {formatCurrency(ing.costPerUnit)} / {ing.unit}
+                            {formatCurrency(ing.costPerUnit)} / {ing.inventoryUnit || ing.unit}
                           </Text>
                         )}
                       </View>
                     ) : null}
 
-                    {/* Bottom Row: Quantity, Unit, Waste % */}
+                    {/* Row 1: Quantity & Selectable Unit (kg, g, L, cl, ml, etc.) */}
                     <View style={styles.ingredientRowInputs}>
-                      <View style={{ flex: 1.3 }}>
+                      <View style={{ flex: 1 }}>
                         <Text
                           style={styles.subInputLabel}
                           numberOfLines={1}
                           adjustsFontSizeToFit
-                          minimumFontScale={0.75}
+                          minimumFontScale={0.78}
                         >
                           {t('recipes.qtyPerServing')}
                         </Text>
@@ -584,28 +625,42 @@ export default function CreateRecipeScreen() {
                         />
                       </View>
 
-                      <View style={{ flex: 0.9 }}>
+                      <View style={{ flex: 1 }}>
                         <Text
                           style={styles.subInputLabel}
                           numberOfLines={1}
                           adjustsFontSizeToFit
-                          minimumFontScale={0.75}
+                          minimumFontScale={0.78}
                         >
                           {t('common.unit')}
                         </Text>
-                        <View style={styles.unitBadge}>
-                          <Text style={styles.unitText} numberOfLines={1}>
+                        <Pressable
+                          onPress={() => setUnitPickerRowId(ing.id)}
+                          style={({ pressed }) => [
+                            styles.unitSelectBtn,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Text style={styles.unitSelectText} numberOfLines={1}>
                             {ing.unit}
                           </Text>
-                        </View>
+                          <VectorIcon
+                            name="ChevronDown"
+                            size={14}
+                            color={Colors.neutral.textSecondary}
+                          />
+                        </Pressable>
                       </View>
+                    </View>
 
-                      <View style={{ flex: 1.3 }}>
+                    {/* Row 2: Shrinkage / Waste % AND Cooking Loss % */}
+                    <View style={styles.ingredientRowInputs}>
+                      <View style={{ flex: 1 }}>
                         <Text
                           style={styles.subInputLabel}
                           numberOfLines={1}
                           adjustsFontSizeToFit
-                          minimumFontScale={0.72}
+                          minimumFontScale={0.78}
                         >
                           {t('recipes.wastePercentage')}
                         </Text>
@@ -615,6 +670,29 @@ export default function CreateRecipeScreen() {
                           placeholder="0"
                           value={ing.wastePercentage}
                           onChangeText={(v) => updateIngredientRow(ing.id, { wastePercentage: v })}
+                          autoComplete="off"
+                          textContentType="none"
+                          importantForAutofill="no"
+                        />
+                      </View>
+
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={styles.subInputLabel}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.78}
+                        >
+                          {t('recipes.cookingLossPercentage', { defaultValue: 'Garverlust %' })}
+                        </Text>
+                        <TextInput
+                          style={styles.subInput}
+                          keyboardType="decimal-pad"
+                          placeholder="0"
+                          value={ing.cookingLossPercentage}
+                          onChangeText={(v) =>
+                            updateIngredientRow(ing.id, { cookingLossPercentage: v })
+                          }
                           autoComplete="off"
                           textContentType="none"
                           importantForAutofill="no"
@@ -894,6 +972,64 @@ export default function CreateRecipeScreen() {
               </ScrollView>
             </View>
           </View>
+        </Modal>
+
+        {/* ── Unit Picker Modal (kg, g, L, cl, ml, pcs, bottle, etc.) ── */}
+        <Modal
+          visible={!!unitPickerRowId}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setUnitPickerRowId(null)}
+        >
+          <Pressable
+            style={styles.modalOverlay}
+            onPress={() => setUnitPickerRowId(null)}
+          >
+            <Pressable
+              style={styles.unitPickerModal}
+              onPress={(e) => e.stopPropagation()}
+            >
+              <View style={styles.itemPickerHeader}>
+                <Text style={styles.itemPickerTitle}>
+                  {t('recipes.selectUnit', { defaultValue: 'Einheit wählen' })}
+                </Text>
+                <Pressable onPress={() => setUnitPickerRowId(null)} hitSlop={8}>
+                  <VectorIcon name="X" size={18} color={Colors.neutral.textSecondary} />
+                </Pressable>
+              </View>
+
+              <View style={styles.unitGrid}>
+                {availableUnits.map((u) => {
+                  const targetRow = ingredients.find((r) => r.id === unitPickerRowId);
+                  const active = targetRow?.unit === u;
+                  return (
+                    <Pressable
+                      key={u}
+                      onPress={() => {
+                        if (unitPickerRowId) {
+                          updateIngredientRow(unitPickerRowId, { unit: u });
+                        }
+                        setUnitPickerRowId(null);
+                      }}
+                      style={[
+                        styles.unitPickerChip,
+                        active && styles.unitPickerChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.unitPickerChipText,
+                          active && styles.unitPickerChipTextActive,
+                        ]}
+                      >
+                        {u}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </Pressable>
+          </Pressable>
         </Modal>
 
         {/* ── Inline Add Raw Material Modal ── */}
@@ -1198,6 +1334,113 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.xs + 2,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  unitSelectBtn: {
+    height: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.neutral.card,
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.sm,
+  },
+  unitSelectText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.neutral.textPrimary,
+  },
+  ingredientSourceGrid: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  sourceCategoryCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs + 2,
+    backgroundColor: Colors.neutral.surface,
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+    borderRadius: Radius.lg,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.sm,
+  },
+  sourceCategoryCardAlt: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs + 2,
+    backgroundColor: Colors.brand.subtle,
+    borderWidth: 1,
+    borderColor: Colors.brand.light,
+    borderRadius: Radius.lg,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.sm,
+  },
+  sourceIconBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: Radius.md,
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sourceIconBadgeAlt: {
+    width: 30,
+    height: 30,
+    borderRadius: Radius.md,
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sourceCategoryTitle: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.neutral.textPrimary,
+  },
+  sourceCategoryTitleAlt: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.brand.dark,
+  },
+  unitPickerModal: {
+    backgroundColor: Colors.neutral.card,
+    borderRadius: Radius.xl,
+    padding: Spacing.lg,
+    gap: Spacing.md,
+    ...Shadows.modal,
+  },
+  unitGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs + 2,
+  },
+  unitPickerChip: {
+    minWidth: 68,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.neutral.surface,
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  unitPickerChipActive: {
+    backgroundColor: Colors.brand.primary,
+    borderColor: Colors.brand.primary,
+  },
+  unitPickerChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.neutral.textPrimary,
+  },
+  unitPickerChipTextActive: {
+    color: '#ffffff',
   },
   unitText: {
     fontSize: 12,

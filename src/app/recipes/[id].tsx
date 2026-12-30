@@ -254,13 +254,18 @@ export default function RecipeDetailScreen() {
 
                 <View style={styles.ingredientDetails}>
                   <Text style={styles.ingredientName}>{ing.itemName}</Text>
-                  <View style={styles.ingredientSubRow}>
+                  <View style={[styles.ingredientSubRow, { flexWrap: 'wrap' }]}>
                     <Text style={styles.ingredientSku}>
                       {t('inventory.sku', { sku: ing.itemSku || 'N/A' })}
                     </Text>
                     {ing.wastePercentage ? (
                       <Text style={styles.wasteText}>
                         · {ing.wastePercentage}% {t('recipes.wastePercentage')}
+                      </Text>
+                    ) : null}
+                    {ing.cookingLossPercentage ? (
+                      <Text style={styles.wasteText}>
+                        · {ing.cookingLossPercentage}% {t('recipes.cookingLossPercentage', { defaultValue: 'Garverlust %' })}
                       </Text>
                     ) : null}
                   </View>
@@ -271,21 +276,21 @@ export default function RecipeDetailScreen() {
                       <View style={styles.outOfStockPill}>
                         <VectorIcon name="AlertCircle" size={12} color={Colors.critical.main} />
                         <Text style={styles.outOfStockText}>
-                          {t('recipes.outOfStock', { unit: ing.unit })}
+                          {t('recipes.outOfStock', { unit: ing.inventoryUnit || ing.unit })}
                         </Text>
                       </View>
                     ) : isLowStock ? (
                       <View style={styles.lowStockPill}>
                         <VectorIcon name="AlertTriangle" size={12} color={Colors.warning.dark} />
                         <Text style={styles.lowStockText}>
-                          {t('recipes.lowStock', { qty: formatNumber(stock), unit: ing.unit })}
+                          {t('recipes.lowStock', { qty: formatNumber(stock), unit: ing.inventoryUnit || ing.unit })}
                         </Text>
                       </View>
                     ) : (
                       <View style={styles.inStockPill}>
                         <VectorIcon name="CheckCircle" size={12} color={Colors.brand.primary} />
                         <Text style={styles.inStockText}>
-                          {t('recipes.inStock', { qty: formatNumber(stock), unit: ing.unit })}
+                          {t('recipes.inStock', { qty: formatNumber(stock), unit: ing.inventoryUnit || ing.unit })}
                         </Text>
                       </View>
                     )}
