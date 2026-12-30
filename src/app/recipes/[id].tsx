@@ -260,12 +260,12 @@ export default function RecipeDetailScreen() {
                     </Text>
                     {ing.wastePercentage ? (
                       <Text style={styles.wasteText}>
-                        · {ing.wastePercentage}% {t('recipes.wastePercentage')}
+                        · {ing.wastePercentage}% {t('recipes.wastePercentage').replace(/\s*%$/, '')}
                       </Text>
                     ) : null}
                     {ing.cookingLossPercentage ? (
                       <Text style={styles.wasteText}>
-                        · {ing.cookingLossPercentage}% {t('recipes.cookingLossPercentage', { defaultValue: 'Garverlust %' })}
+                        · {ing.cookingLossPercentage}% {t('recipes.cookingLossPercentage', { defaultValue: 'Garverlust %' }).replace(/\s*%$/, '')}
                       </Text>
                     ) : null}
                   </View>
