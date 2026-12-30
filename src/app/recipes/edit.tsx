@@ -66,6 +66,8 @@ export default function EditRecipeScreen() {
   // Pickers and modals
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [pickerTargetRowId, setPickerTargetRowId] = useState<string | null>(null);
+  const [pendingNewMaterialRowId, setPendingNewMaterialRowId] = useState<string | null>(null);
+  const [pickerRowWasNew, setPickerRowWasNew] = useState(false);
   const [showAddRawMaterialModal, setShowAddRawMaterialModal] = useState(false);
   const [itemSearch, setItemSearch] = useState('');
 
@@ -129,30 +131,55 @@ export default function EditRecipeScreen() {
   }, [inventoryItems, itemSearch]);
 
   const estimatedCostPerServing = useMemo(() => {
-    const yieldNum = Math.max(1, parseFloat(portionYield) || 1);
+    const yieldNum = Math.max(1, parseFloat(portionYield.replace(',', '.')) || 1);
     const totalIngredientsCost = ingredients.reduce((sum, ing) => {
-      const qty = parseFloat(ing.quantity) || 0;
-      const waste = parseFloat(ing.wastePercentage) || 0;
+      const qty = parseFloat(ing.quantity.replace(',', '.')) || 0;
+      const waste = parseFloat(ing.wastePercentage.replace(',', '.')) || 0;
       const effectiveQty = qty * (1 + waste / 100);
       return sum + effectiveQty * (ing.costPerUnit || 0);
     }, 0);
     return totalIngredientsCost / yieldNum;
   }, [ingredients, portionYield]);
 
+  const selectedItemIds = useMemo(
+    () => new Set(ingredients.map((i) => i.itemId).filter(Boolean)),
+    [ingredients]
+  );
+
   const addIngredientRow = (preselected?: InventoryItem) => {
-    const targetItem = preselected || (inventoryItems.length > 0 ? inventoryItems[0] : null);
     const newRow: DraftIngredient = {
-      id: `ing_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-      itemId: targetItem ? targetItem.id : '',
-      itemName: targetItem ? targetItem.name : '',
-      itemSku: targetItem ? targetItem.sku : '',
+      id: `ing_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      itemId: preselected ? preselected.id : '',
+      itemName: preselected ? preselected.name : '',
+      itemSku: preselected ? preselected.sku : '',
       quantity: '1',
-      unit: targetItem ? targetItem.unit || 'kg' : 'kg',
+      unit: preselected ? preselected.unit || 'kg' : 'kg',
       wastePercentage: '0',
-      costPerUnit: targetItem ? targetItem.costPerUnit || 0 : 0,
-      availableStock: targetItem ? targetItem.physicalStock || 0 : 0,
+      costPerUnit: preselected ? preselected.costPerUnit || 0 : 0,
+      availableStock: preselected ? preselected.physicalStock || 0 : 0,
     };
     setIngredients((prev) => [...prev, newRow]);
+    if (!preselected) {
+      setItemSearch('');
+      setPickerRowWasNew(true);
+      setPickerTargetRowId(newRow.id);
+    }
+  };
+
+  const handleCloseItemPicker = () => {
+    if (pickerRowWasNew && pickerTargetRowId) {
+      setIngredients((prev) => {
+        if (prev.length <= 1) return prev;
+        const target = prev.find((r) => r.id === pickerTargetRowId);
+        if (target && !target.itemId) {
+          return prev.filter((r) => r.id !== pickerTargetRowId);
+        }
+        return prev;
+      });
+    }
+    setPickerRowWasNew(false);
+    setPickerTargetRowId(null);
+    setItemSearch('');
   };
 
   const removeIngredientRow = (rowId: string) => {
@@ -175,6 +202,7 @@ export default function EditRecipeScreen() {
       costPerUnit: item.costPerUnit || 0,
       availableStock: item.physicalStock || 0,
     });
+    setPickerRowWasNew(false);
     setPickerTargetRowId(null);
     setItemSearch('');
   };
@@ -183,8 +211,14 @@ export default function EditRecipeScreen() {
     setInventoryItems((prev) => [newItem, ...prev]);
     setShowAddRawMaterialModal(false);
 
-    if (pickerTargetRowId) {
-      updateIngredientRow(pickerTargetRowId, {
+    const targetRowId =
+      pickerTargetRowId ||
+      pendingNewMaterialRowId ||
+      ingredients.find((r) => !r.itemId)?.id ||
+      null;
+
+    if (targetRowId) {
+      updateIngredientRow(targetRowId, {
         itemId: newItem.id,
         itemName: newItem.name,
         itemSku: newItem.sku,
@@ -192,7 +226,9 @@ export default function EditRecipeScreen() {
         costPerUnit: newItem.costPerUnit || 0,
         availableStock: newItem.physicalStock || 0,
       });
+      setPickerRowWasNew(false);
       setPickerTargetRowId(null);
+      setPendingNewMaterialRowId(null);
     } else {
       addIngredientRow(newItem);
     }
@@ -220,7 +256,7 @@ export default function EditRecipeScreen() {
         Alert.alert('Incomplete Ingredient', 'Please select an inventory item for each ingredient row.');
         return;
       }
-      const q = parseFloat(ing.quantity);
+      const q = parseFloat(ing.quantity.replace(',', '.'));
       if (isNaN(q) || q <= 0) {
         Alert.alert('Invalid Quantity', `Please enter a valid quantity for "${ing.itemName || 'ingredient'}".`);
         return;
@@ -233,14 +269,14 @@ export default function EditRecipeScreen() {
         code: code.trim() || undefined,
         name: name.trim(),
         category,
-        portionYield: Math.max(1, parseFloat(portionYield) || 1),
+        portionYield: Math.max(1, parseFloat(portionYield.replace(',', '.')) || 1),
         posItemName: posItemName.trim() || undefined,
         isActive,
         ingredients: ingredients.map((ing) => ({
           itemId: ing.itemId,
-          quantity: parseFloat(ing.quantity) || 0,
+          quantity: parseFloat(ing.quantity.replace(',', '.')) || 0,
           unit: ing.unit,
-          wastePercentage: parseFloat(ing.wastePercentage) || 0,
+          wastePercentage: parseFloat(ing.wastePercentage.replace(',', '.')) || 0,
         })),
       };
 
@@ -441,11 +477,21 @@ export default function EditRecipeScreen() {
                 <View key={ing.id} style={styles.ingredientDraftCard}>
                   <View style={styles.ingredientCardTop}>
                     <Pressable
-                      onPress={() => setPickerTargetRowId(ing.id)}
+                      onPress={() => {
+                        setPickerRowWasNew(false);
+                        setPickerTargetRowId(ing.id);
+                      }}
                       style={styles.ingredientSelector}
                     >
                       <View style={styles.selectorLeft}>
-                        <Text style={styles.selectorText}>{ing.itemName}</Text>
+                        <Text
+                          style={[
+                            styles.selectorText,
+                            !ing.itemName && { color: Colors.neutral.textTertiary },
+                          ]}
+                        >
+                          {ing.itemName || t('recipes.selectIngredient')}
+                        </Text>
                         {ing.itemSku ? (
                           <Text style={styles.selectorSku}>SKU: {ing.itemSku}</Text>
                         ) : null}
@@ -665,13 +711,13 @@ export default function EditRecipeScreen() {
           visible={!!pickerTargetRowId}
           transparent
           animationType="slide"
-          onRequestClose={() => setPickerTargetRowId(null)}
+          onRequestClose={handleCloseItemPicker}
         >
           <View style={styles.modalOverlay}>
             <View style={styles.itemPickerModal}>
               <View style={styles.itemPickerHeader}>
                 <Text style={styles.itemPickerTitle}>{t('recipes.selectIngredient')}</Text>
-                <Pressable onPress={() => setPickerTargetRowId(null)} hitSlop={8}>
+                <Pressable onPress={handleCloseItemPicker} hitSlop={8}>
                   <VectorIcon name="X" size={20} color={Colors.neutral.textSecondary} />
                 </Pressable>
               </View>
@@ -690,46 +736,62 @@ export default function EditRecipeScreen() {
               </View>
 
               <Pressable
-                onPress={() => setShowAddRawMaterialModal(true)}
+                onPress={() => {
+                  setPendingNewMaterialRowId(pickerTargetRowId);
+                  setPickerRowWasNew(false);
+                  setPickerTargetRowId(null);
+                  setShowAddRawMaterialModal(true);
+                }}
                 style={styles.pickerAddNewBtn}
               >
                 <VectorIcon name="Plus" size={16} color={Colors.brand.primary} />
                 <Text style={styles.pickerAddNewText}>
-                  + {t('recipes.addNewRawMaterial')}
+                  {t('recipes.addNewRawMaterial')}
                 </Text>
               </Pressable>
 
               <ScrollView style={styles.pickerItemsList}>
-                {filteredInventory.map((item) => (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => handleSelectInventoryItem(item)}
-                    style={styles.pickerItemRow}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.pickerItemName}>{item.name}</Text>
-                      <Text style={styles.pickerItemSub}>
-                        SKU: {item.sku} · {item.category}
-                      </Text>
-                    </View>
+                {filteredInventory.map((item) => {
+                  const alreadyAdded = selectedItemIds.has(item.id);
+                  return (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => handleSelectInventoryItem(item)}
+                      style={[
+                        styles.pickerItemRow,
+                        alreadyAdded && { opacity: 0.6 },
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Text style={styles.pickerItemName}>{item.name}</Text>
+                          {alreadyAdded && (
+                            <VectorIcon name="CheckCircle" size={13} color={Colors.brand.primary} />
+                          )}
+                        </View>
+                        <Text style={styles.pickerItemSub}>
+                          SKU: {item.sku} · {item.category}
+                        </Text>
+                      </View>
 
-                    <View style={styles.pickerItemRight}>
-                      <Text
-                        style={[
-                          styles.pickerStockText,
-                          item.physicalStock <= 0
-                            ? { color: Colors.critical.main }
-                            : { color: Colors.brand.primary },
-                        ]}
-                      >
-                        {formatNumber(item.physicalStock)} {item.unit}
-                      </Text>
-                      <Text style={styles.pickerCostText}>
-                        {formatCurrency(item.costPerUnit || 0)}/{item.unit}
-                      </Text>
-                    </View>
-                  </Pressable>
-                ))}
+                      <View style={styles.pickerItemRight}>
+                        <Text
+                          style={[
+                            styles.pickerStockText,
+                            item.physicalStock <= 0
+                              ? { color: Colors.critical.main }
+                              : { color: Colors.brand.primary },
+                          ]}
+                        >
+                          {formatNumber(item.physicalStock)} {item.unit}
+                        </Text>
+                        <Text style={styles.pickerCostText}>
+                          {formatCurrency(item.costPerUnit || 0)}/{item.unit}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
               </ScrollView>
             </View>
           </View>
@@ -738,7 +800,10 @@ export default function EditRecipeScreen() {
         {/* ── Inline Add Raw Material Modal ── */}
         <AddEditInventoryModal
           visible={showAddRawMaterialModal}
-          onClose={() => setShowAddRawMaterialModal(false)}
+          onClose={() => {
+            setShowAddRawMaterialModal(false);
+            setPendingNewMaterialRowId(null);
+          }}
           onSuccess={handleRawMaterialCreated}
         />
       </View>
