@@ -313,6 +313,10 @@ export default function CreateRecipeScreen() {
                 placeholderTextColor={Colors.neutral.textTertiary}
                 value={name}
                 onChangeText={setName}
+                autoComplete="off"
+                textContentType="none"
+                importantForAutofill="no"
+                spellCheck={false}
               />
             </View>
 
@@ -329,7 +333,7 @@ export default function CreateRecipeScreen() {
             </View>
 
             {/* Portion Yield & Recipe Code Row */}
-            <View style={styles.twoColRow}>
+            <View style={[styles.twoColRow, { alignItems: 'flex-end' }]}>
               <View style={[styles.inputGroup, { flex: 1 }]}>
                 <Text style={styles.inputLabel}>{t('recipes.portionYield')}</Text>
                 <TextInput
@@ -339,6 +343,9 @@ export default function CreateRecipeScreen() {
                   placeholderTextColor={Colors.neutral.textTertiary}
                   value={portionYield}
                   onChangeText={setPortionYield}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                 />
               </View>
 
@@ -351,6 +358,9 @@ export default function CreateRecipeScreen() {
                   value={code}
                   onChangeText={setCode}
                   autoCapitalize="characters"
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                 />
               </View>
             </View>
@@ -364,6 +374,10 @@ export default function CreateRecipeScreen() {
                 placeholderTextColor={Colors.neutral.textTertiary}
                 value={posItemName}
                 onChangeText={setPosItemName}
+                autoComplete="off"
+                textContentType="none"
+                importantForAutofill="no"
+                spellCheck={false}
               />
               <Text style={styles.inputHint}>
                 Maps this recipe to OCR / POS register text lines for automatic deduction.
@@ -389,7 +403,7 @@ export default function CreateRecipeScreen() {
           {/* ── 2. Ingredients & BOM (Bill of Materials) ── */}
           <Card style={styles.formCard}>
             <View style={styles.ingredientsHeaderRow}>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={styles.cardHeaderTitle}>{t('recipes.ingredientsBom')}</Text>
                 <Text style={styles.costEstimateText}>
                   Est. {formatCurrency(estimatedCostPerServing)} / serving
@@ -402,7 +416,7 @@ export default function CreateRecipeScreen() {
                 style={styles.addRawMaterialBtn}
               >
                 <VectorIcon name="PackagePlus" size={14} color={Colors.brand.primary} />
-                <Text style={styles.addRawMaterialBtnText}>
+                <Text style={styles.addRawMaterialBtnText} numberOfLines={1}>
                   {t('recipes.addNewRawMaterial')}
                 </Text>
               </Pressable>
@@ -509,32 +523,61 @@ export default function CreateRecipeScreen() {
 
                     {/* Bottom Row: Quantity, Unit, Waste % */}
                     <View style={styles.ingredientRowInputs}>
-                      <View style={{ flex: 1.4 }}>
-                        <Text style={styles.subInputLabel}>{t('recipes.qtyPerServing')}</Text>
+                      <View style={{ flex: 1.3 }}>
+                        <Text
+                          style={styles.subInputLabel}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.75}
+                        >
+                          {t('recipes.qtyPerServing')}
+                        </Text>
                         <TextInput
                           style={styles.subInput}
-                          keyboardType="numeric"
+                          keyboardType="decimal-pad"
                           placeholder="0.00"
                           value={ing.quantity}
                           onChangeText={(v) => updateIngredientRow(ing.id, { quantity: v })}
+                          autoComplete="off"
+                          textContentType="none"
+                          importantForAutofill="no"
                         />
                       </View>
 
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.subInputLabel}>{t('common.unit')}</Text>
+                      <View style={{ flex: 0.9 }}>
+                        <Text
+                          style={styles.subInputLabel}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.75}
+                        >
+                          {t('common.unit')}
+                        </Text>
                         <View style={styles.unitBadge}>
-                          <Text style={styles.unitText}>{ing.unit}</Text>
+                          <Text style={styles.unitText} numberOfLines={1}>
+                            {ing.unit}
+                          </Text>
                         </View>
                       </View>
 
-                      <View style={{ flex: 1.2 }}>
-                        <Text style={styles.subInputLabel}>{t('recipes.wastePercentage')}</Text>
+                      <View style={{ flex: 1.3 }}>
+                        <Text
+                          style={styles.subInputLabel}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.72}
+                        >
+                          {t('recipes.wastePercentage')}
+                        </Text>
                         <TextInput
                           style={styles.subInput}
-                          keyboardType="numeric"
+                          keyboardType="decimal-pad"
                           placeholder="0"
                           value={ing.wastePercentage}
                           onChangeText={(v) => updateIngredientRow(ing.id, { wastePercentage: v })}
+                          autoComplete="off"
+                          textContentType="none"
+                          importantForAutofill="no"
                         />
                       </View>
                     </View>
@@ -595,6 +638,9 @@ export default function CreateRecipeScreen() {
                   onChangeText={setCustomGroupInput}
                   placeholder={t('itemModal.newGroupInputPlaceholder')}
                   placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                   style={[styles.textInput, { flex: 1, height: 38 }]}
                 />
                 <Pressable
@@ -740,6 +786,9 @@ export default function CreateRecipeScreen() {
                   placeholder="Search raw materials, SKUs..."
                   value={itemSearch}
                   onChangeText={setItemSearch}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                 />
               </View>
 
@@ -901,8 +950,9 @@ const styles = StyleSheet.create({
   },
   ingredientsHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
+    gap: Spacing.sm,
   },
   costEstimateText: {
     fontSize: 12,
@@ -913,6 +963,8 @@ const styles = StyleSheet.create({
   addRawMaterialBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
+    maxWidth: '52%',
     gap: 4,
     backgroundColor: Colors.brand.subtle,
     paddingHorizontal: Spacing.sm,
@@ -1059,32 +1111,34 @@ const styles = StyleSheet.create({
   },
   ingredientRowInputs: {
     flexDirection: 'row',
+    alignItems: 'flex-end',
     gap: Spacing.xs,
     marginTop: 4,
   },
   subInputLabel: {
     fontSize: 10,
     color: Colors.neutral.textTertiary,
-    marginBottom: 2,
+    marginBottom: 4,
   },
   subInput: {
+    height: 38,
     backgroundColor: Colors.neutral.card,
     borderWidth: 1,
     borderColor: Colors.neutral.borderLight,
     borderRadius: Radius.md,
     paddingHorizontal: Spacing.xs + 2,
-    paddingVertical: 5,
+    paddingVertical: 0,
     fontSize: 13,
     fontWeight: '600',
     color: Colors.neutral.textPrimary,
   },
   unitBadge: {
+    height: 38,
     backgroundColor: Colors.neutral.card,
     borderWidth: 1,
     borderColor: Colors.neutral.borderLight,
     borderRadius: Radius.md,
     paddingHorizontal: Spacing.xs + 2,
-    paddingVertical: 7,
     alignItems: 'center',
     justifyContent: 'center',
   },

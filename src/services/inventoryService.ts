@@ -588,7 +588,22 @@ export class RealInventoryService implements IInventoryService {
     }
 
     try {
-      const createdRaw = await apiClient.post<any>('/inventory', dtoPayload);
+      let createdRaw: any;
+      try {
+        createdRaw = await apiClient.post<any>('/inventory', dtoPayload);
+      } catch (postErr: any) {
+        const status = Number(postErr?.status || 0);
+        const msg = String(postErr?.message || '').toLowerCase();
+        if (
+          status === 400 &&
+          (msg.includes('physicalstock') || msg.includes('should not exist'))
+        ) {
+          const { physicalStock: _omit, ...compatPayload } = dtoPayload;
+          createdRaw = await apiClient.post<any>('/inventory', compatPayload);
+        } else {
+          throw postErr;
+        }
+      }
       const created = normalizeInventoryItem(createdRaw);
       created.category = chosenCategory;
       created.unit = displayUnit;

@@ -204,6 +204,12 @@ export const FALLBACK_RECIPES: Recipe[] = [
 ];
 
 class RecipeService {
+  private deletedFallbackIds = new Set<string>();
+
+  private isFallbackRecipeId(id: string): boolean {
+    return FALLBACK_RECIPES.some((r) => r.id === id);
+  }
+
   private async enrichRecipeWithStock(recipe: Recipe): Promise<Recipe> {
     if (!recipe || !Array.isArray(recipe.ingredients) || recipe.ingredients.length === 0) {
       return recipe;
@@ -261,7 +267,12 @@ class RecipeService {
         ? res.data
         : [];
 
-      const listToUse = rawList.length > 0 ? rawList : FALLBACK_RECIPES;
+      const listToUse =
+        rawList.length > 0
+          ? rawList
+          : apiClient.isFallbackEnabled()
+          ? FALLBACK_RECIPES.filter((r) => !this.deletedFallbackIds.has(r.id))
+          : [];
 
       // Fetch inventory to ensure all ingredients have accurate real-time physicalStock
       try {
@@ -292,7 +303,14 @@ class RecipeService {
       }
     } catch (err) {
       logDebugFallback('RecipeService', '/recipes [GET]', err);
-      let list = await Promise.all(FALLBACK_RECIPES.map((r) => this.enrichRecipeWithStock(r)));
+      if (!apiClient.isFallbackEnabled()) {
+        return [];
+      }
+      let list = await Promise.all(
+        FALLBACK_RECIPES.filter((r) => !this.deletedFallbackIds.has(r.id)).map((r) =>
+          this.enrichRecipeWithStock(r)
+        )
+      );
       if (category && category !== 'All' && category !== 'all') {
         list = list.filter((r) => r.category.toLowerCase() === category.toLowerCase());
       }
@@ -315,8 +333,10 @@ class RecipeService {
       return await this.enrichRecipeWithStock(raw);
     } catch (err) {
       logDebugFallback('RecipeService', `/recipes/${id} [GET]`, err);
-      const fallback = FALLBACK_RECIPES.find((r) => r.id === id);
-      if (fallback) return await this.enrichRecipeWithStock(fallback);
+      if (apiClient.isFallbackEnabled() && !this.deletedFallbackIds.has(id)) {
+        const fallback = FALLBACK_RECIPES.find((r) => r.id === id);
+        if (fallback) return await this.enrichRecipeWithStock(fallback);
+      }
       throw err;
     }
   }
@@ -381,11 +401,19 @@ class RecipeService {
   }
 
   async deleteRecipe(id: string): Promise<{ success: boolean }> {
+    // Handle local demo/fallback recipe IDs cleanly without failing with backend 404
+    if (this.isFallbackRecipeId(id)) {
+      this.deletedFallbackIds.add(id);
+      return { success: true };
+    }
     try {
       const res = await apiClient.del<any>(`/recipes/${id}`);
       return res?.data || res || { success: true };
-    } catch (err) {
+    } catch (err: any) {
       logDebugFallback('RecipeService', `/recipes/${id} [DELETE]`, err);
+      if (err?.status === 404) {
+        return { success: true };
+      }
       throw err;
     }
   }

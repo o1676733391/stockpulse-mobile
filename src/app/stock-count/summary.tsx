@@ -253,7 +253,7 @@ export default function CountSummaryScreen() {
                           },
                         ]}
                       >
-                        {varEur > 0 ? '+' : ''}€{Math.abs(varEur).toFixed(2)}
+                        {varEur > 0 ? '+' : varEur < 0 ? '-' : ''}{formatCurrency(Math.abs(varEur))}
                       </Text>
                     </View>
                   </View>

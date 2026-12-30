@@ -44,7 +44,7 @@ type ValuationRange = (typeof VALUATION_RANGES)[number];
 export default function AnalyticsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { t } = useI18n();
+  const { t, formatCurrency, currencySymbol } = useI18n();
 
   const [activeTab, setActiveTab] = useState<AnalyticsTab>('Overview');
   const [valRange, setValRange] = useState<ValuationRange>('7D');
@@ -152,7 +152,7 @@ export default function AnalyticsScreen() {
 
               <Card style={styles.kpiCard}>
                 <Text style={[styles.kpiNum, { color: Colors.brand.primary }]}>
-                  €{Math.round(valuation.totalValuation).toLocaleString()}
+                  {formatCurrency(Math.round(valuation.totalValuation), undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </Text>
                 <Text style={styles.kpiLabel}>{t('analytics.totalValue')}</Text>
               </Card>
@@ -228,7 +228,7 @@ export default function AnalyticsScreen() {
             {/* Total Valuation Banner */}
             <Card style={styles.valuationHeaderCard}>
               <Text style={styles.valHeaderLabel}>{t('analytics.totalValuation')}</Text>
-              <Text style={styles.valHeaderAmount}>€{valuation.totalValuation.toFixed(2)}</Text>
+              <Text style={styles.valHeaderAmount}>{formatCurrency(valuation.totalValuation)}</Text>
               <View style={styles.valHeaderBadgeRow}>
                 <Badge variant="green">+2.1% vs last week</Badge>
                 <Text style={styles.valHeaderSub}>{t('analytics.acrossCatalogItems', { count: 68 })}</Text>
@@ -290,7 +290,7 @@ export default function AnalyticsScreen() {
                     }))}
                     width={310}
                     height={150}
-                    formatValue={(v) => `€${Math.round(v / 1000)}k`}
+                    formatValue={(v) => `${currencySymbol}${Math.round(v / 1000)}k`}
                   />
 
                   {/* Category Breakdown Table */}
@@ -302,7 +302,7 @@ export default function AnalyticsScreen() {
                           <Text style={styles.catName}>{c.category}</Text>
                         </View>
                         <Text style={styles.catPct}>{c.percentage}%</Text>
-                        <Text style={styles.catValue}>€{c.value.toLocaleString()}</Text>
+                        <Text style={styles.catValue}>{formatCurrency(c.value)}</Text>
                       </View>
                     ))}
                   </View>
@@ -328,7 +328,7 @@ export default function AnalyticsScreen() {
               <View style={styles.varTopRow}>
                 <View>
                   <Text style={styles.varLabel}>{t('analytics.netDiscrepancyImpact')}</Text>
-                  <Text style={styles.varNumRed}>€{variance.netVarianceValue.toFixed(2)}</Text>
+                  <Text style={styles.varNumRed}>{formatCurrency(variance.netVarianceValue)}</Text>
                 </View>
                 <Badge variant="amber">{t('analytics.shrinkageRate')}: {variance.overallVarianceRate}%</Badge>
               </View>
@@ -360,7 +360,7 @@ export default function AnalyticsScreen() {
                     </View>
                     <View style={styles.discRight}>
                       <Badge variant={item.isNegative ? 'red' : 'green'}>
-                        {item.valueImpact < 0 ? `-€${Math.abs(item.valueImpact).toFixed(2)}` : `+€${item.valueImpact.toFixed(2)}`}
+                        {item.valueImpact < 0 ? `-${formatCurrency(Math.abs(item.valueImpact))}` : `+${formatCurrency(item.valueImpact)}`}
                       </Badge>
                     </View>
                   </View>
@@ -380,7 +380,7 @@ export default function AnalyticsScreen() {
               <View style={styles.wasteTopRow}>
                 <View>
                   <Text style={styles.wasteLabel}>{t('analytics.monthlyWasteCost')}</Text>
-                  <Text style={styles.wasteNum}>€{waste.monthlyWasteCost.toFixed(2)}</Text>
+                  <Text style={styles.wasteNum}>{formatCurrency(waste.monthlyWasteCost)}</Text>
                 </View>
                 <Badge variant="green">-{waste.wasteReductionPct}% vs last month</Badge>
               </View>
@@ -389,7 +389,7 @@ export default function AnalyticsScreen() {
               <View style={styles.wasteSavedBox}>
                 <VectorIcon name="Lightbulb" size={16} color={Colors.brand.dark} />
                 <Text style={styles.wasteSavedText}>
-                  <Text style={styles.bold}>€{waste.monthlyWasteSaved.toFixed(2)}</Text> recovered through smart waste reduction suggestions.
+                  <Text style={styles.bold}>{formatCurrency(waste.monthlyWasteSaved)}</Text> recovered through smart waste reduction suggestions.
                 </Text>
               </View>
             </Card>
@@ -402,7 +402,7 @@ export default function AnalyticsScreen() {
                   <View key={b.reason} style={styles.wasteCauseItem}>
                     <View style={styles.causeRow}>
                       <Text style={styles.causeName}>{b.reason}</Text>
-                      <Text style={styles.causeCost}>€{b.cost.toFixed(2)} ({b.pct}%)</Text>
+                      <Text style={styles.causeCost}>{formatCurrency(b.cost)} ({b.pct}%)</Text>
                     </View>
                     <View style={styles.causeBarTrack}>
                       <View
@@ -443,21 +443,21 @@ export default function AnalyticsScreen() {
             <View style={styles.kpiGrid}>
               <Card style={styles.kpiCard}>
                 <Text style={[styles.kpiNum, { color: Colors.brand.dark }]}>
-                  €{purchase.ytdSpend.toLocaleString()}
+                  {formatCurrency(purchase.ytdSpend, undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </Text>
                 <Text style={styles.kpiLabel}>{t('analytics.ytdTotalSpend')}</Text>
               </Card>
 
               <Card style={styles.kpiCard}>
                 <Text style={styles.kpiNum}>
-                  €{purchase.monthlyActual.toLocaleString()}
+                  {formatCurrency(purchase.monthlyActual, undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </Text>
                 <Text style={styles.kpiLabel}>{t('analytics.monthActual')}</Text>
               </Card>
 
               <Card style={styles.kpiCard}>
                 <Text style={[styles.kpiNum, { color: Colors.neutral.textSecondary }]}>
-                  €{purchase.monthlyBudget.toLocaleString()}
+                  {formatCurrency(purchase.monthlyBudget, undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </Text>
                 <Text style={styles.kpiLabel}>{t('analytics.monthBudget')}</Text>
               </Card>
@@ -474,7 +474,7 @@ export default function AnalyticsScreen() {
                 }))}
                 width={310}
                 height={150}
-                formatValue={(v) => `€${Math.round(v)}`}
+                formatValue={(v) => `${currencySymbol}${Math.round(v)}`}
               />
             </Card>
 

@@ -25,24 +25,77 @@ export function formatNumber(
   return new Intl.NumberFormat(locale, options).format(value);
 }
 
+export type SupportedCurrency = 'CHF' | 'EUR' | 'USD' | 'GBP';
+
+export interface CurrencyOption {
+  code: SupportedCurrency;
+  symbol: string;
+  label: string;
+  labelDe: string;
+}
+
+export const SUPPORTED_CURRENCIES: CurrencyOption[] = [
+  { code: 'CHF', symbol: 'CHF', label: 'Swiss Franc (CHF)', labelDe: 'Schweizer Franken (CHF)' },
+  { code: 'EUR', symbol: '€', label: 'Euro (€)', labelDe: 'Euro (€)' },
+  { code: 'USD', symbol: '$', label: 'US Dollar ($)', labelDe: 'US-Dollar ($)' },
+  { code: 'GBP', symbol: '£', label: 'British Pound (£)', labelDe: 'Britisches Pfund (£)' },
+];
+
+export function resolveSupportedCurrency(input?: string | null): SupportedCurrency | null {
+  if (!input) return null;
+  const clean = input.trim().toUpperCase();
+  if (clean === 'CHF' || clean === 'EUR' || clean === 'USD' || clean === 'GBP') {
+    return clean;
+  }
+  if (clean === '€') return 'EUR';
+  if (clean === '$') return 'USD';
+  if (clean === '£') return 'GBP';
+  return null;
+}
+
+export function getCurrencySymbol(currency: string = 'CHF'): string {
+  const code = (currency || 'CHF').trim().toUpperCase();
+  switch (code) {
+    case 'EUR':
+      return '€';
+    case 'USD':
+      return '$';
+    case 'GBP':
+      return '£';
+    case 'CHF':
+      return 'CHF';
+    default:
+      return code || 'CHF';
+  }
+}
+
 /**
  * Locale-aware currency formatting (separates language locale from currency code)
  */
 export function formatCurrency(
   value: number,
-  currency: string = 'EUR',
+  currency: string = 'CHF',
   language: SupportedLanguage = 'en',
   options?: Intl.NumberFormatOptions
 ): string {
-  if (isNaN(value)) return '€0.00';
-  const locale = getIntlLocale(language);
-  return new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-    ...options,
-  }).format(value);
+  const safeCurrency = (currency || 'CHF').trim().toUpperCase();
+  const safeValue = Number.isFinite(value) ? value : 0;
+  const locale =
+    safeCurrency === 'CHF' && language === 'de'
+      ? 'de-CH'
+      : getIntlLocale(language);
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: safeCurrency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+      ...options,
+    }).format(safeValue);
+  } catch {
+    const sym = getCurrencySymbol(safeCurrency);
+    return `${sym} ${safeValue.toFixed(2)}`;
+  }
 }
 
 /**

@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import { getCurrencySymbol, SupportedCurrency } from './formatters';
 import { i18n } from './manager';
 import {
   LanguageMetadata,
@@ -16,6 +17,9 @@ import {
 interface I18nContextValue {
   language: SupportedLanguage;
   setLanguage: (lang: SupportedLanguage) => void;
+  currency: SupportedCurrency;
+  currencySymbol: string;
+  setCurrency: (currency: SupportedCurrency) => void;
   metadata: LanguageMetadata;
   availableLanguages: LanguageMetadata[];
   t: (key: string, options?: TranslationInterpolation & { count?: number }) => string;
@@ -33,6 +37,7 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<SupportedLanguage>(() => i18n.getLanguage());
+  const [currency, setCurrencyState] = useState<SupportedCurrency>(() => i18n.getCurrency());
 
   useEffect(() => {
     // If i18n is currently resolving from persistent storage, synchronize state immediately upon resolution
@@ -40,21 +45,36 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (lang) {
         setLanguageState(lang);
       }
+      setCurrencyState(i18n.getCurrency());
     });
 
     const current = i18n.getLanguage();
     if (current !== language) {
       setLanguageState(current);
     }
+    const currentCurr = i18n.getCurrency();
+    if (currentCurr !== currency) {
+      setCurrencyState(currentCurr);
+    }
 
     const unsubscribe = i18n.subscribe((newLang) => {
       setLanguageState(newLang);
     });
-    return unsubscribe;
+    const unsubscribeCurrency = i18n.subscribeCurrency((newCurr) => {
+      setCurrencyState(newCurr);
+    });
+    return () => {
+      unsubscribe();
+      unsubscribeCurrency();
+    };
   }, []);
 
   const setLanguage = useCallback((lang: SupportedLanguage) => {
     i18n.setLanguage(lang);
+  }, []);
+
+  const setCurrency = useCallback((curr: SupportedCurrency) => {
+    i18n.setCurrency(curr);
   }, []);
 
   // IMPORTANT: Explicitly reference `language` inside each closure body so React Compiler
@@ -74,10 +94,12 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const formatCurrency = useCallback(
-    (value: number, currency?: string, options?: Intl.NumberFormatOptions) => {
-      return language ? i18n.formatCurrency(value, currency, options) : i18n.formatCurrency(value, currency, options);
+    (value: number, currencyOverride?: string, options?: Intl.NumberFormatOptions) => {
+      return language
+        ? i18n.formatCurrency(value, currencyOverride || currency, options)
+        : i18n.formatCurrency(value, currencyOverride || currency, options);
     },
-    [language]
+    [language, currency]
   );
 
   const formatPercent = useCallback(
@@ -117,12 +139,16 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const metadata = useMemo(() => i18n.getLanguageMetadata(language), [language]);
   const availableLanguages = useMemo(() => i18n.getAvailableLanguages(), []);
+  const currencySymbol = useMemo(() => getCurrencySymbol(currency), [currency]);
   const isRTL = metadata.direction === 'rtl';
 
   const contextValue = useMemo<I18nContextValue>(
     () => ({
       language,
       setLanguage,
+      currency,
+      currencySymbol,
+      setCurrency,
       metadata,
       availableLanguages,
       t,
@@ -138,6 +164,9 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [
       language,
       setLanguage,
+      currency,
+      currencySymbol,
+      setCurrency,
       metadata,
       availableLanguages,
       t,
@@ -158,9 +187,13 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
 export function useI18n(): I18nContextValue {
   const context = useContext(I18nContext);
   if (!context) {
+    const curr = i18n.getCurrency();
     return {
       language: i18n.getLanguage(),
       setLanguage: (l) => i18n.setLanguage(l),
+      currency: curr,
+      currencySymbol: getCurrencySymbol(curr),
+      setCurrency: (c) => i18n.setCurrency(c),
       metadata: i18n.getLanguageMetadata(),
       availableLanguages: i18n.getAvailableLanguages(),
       t: (k, opt) => i18n.t(k, opt),

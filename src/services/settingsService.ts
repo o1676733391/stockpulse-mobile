@@ -1,3 +1,4 @@
+import { getCurrencySymbol } from '@/i18n/formatters';
 import { i18n } from '@/i18n/manager';
 import {
   AppAboutInfo,
@@ -228,8 +229,9 @@ export class RealSettingsService implements ISettingsService {
       }
 
       const localPrefs = (activeStore && this.localStorePrefs[activeStore]) || {};
-      const currency = data.currency || localPrefs.currency || 'EUR';
-      const currencySymbol = currency === 'EUR' ? '€' : currency === 'USD' ? '$' : currency === 'GBP' ? '£' : currency;
+      const currency = localPrefs.currency || data.currency || i18n.getCurrency() || 'CHF';
+      const currencySymbol = getCurrencySymbol(currency);
+      i18n.setCurrency(currency, false);
 
       const defaultLang = i18n.getLanguage() === 'de' ? 'German' : 'English';
       return {
@@ -239,7 +241,7 @@ export class RealSettingsService implements ISettingsService {
         currency,
         currencySymbol,
         language: localPrefs.language || data.language || defaultLang,
-        timezone: data.timezone || localPrefs.timezone || 'Europe/Berlin (UTC+1)',
+        timezone: data.timezone || localPrefs.timezone || 'Europe/Zurich (UTC+1)',
         countSchedule: localPrefs.countSchedule || data.countSchedule || 'daily',
         defaultUnits: localPrefs.defaultUnits || data.defaultUnits || 'metric',
         bbdAlertDays: Number(localPrefs.bbdAlertDays ?? data.bbdAlertDays ?? 7),
@@ -250,14 +252,15 @@ export class RealSettingsService implements ISettingsService {
       const matchedStore = DEFAULT_STORES.find((s) => s.id === activeStore) || DEFAULT_STORES[0];
       const localPrefs = (activeStore && this.localStorePrefs[activeStore]) || {};
       const defaultLang = i18n.getLanguage() === 'de' ? 'German' : 'English';
+      const fallbackCurrency = localPrefs.currency || i18n.getCurrency() || 'CHF';
       return {
         id: matchedStore.id,
         name: localPrefs.name || matchedStore.name,
         address: localPrefs.address || matchedStore.address,
-        currency: localPrefs.currency || 'EUR',
-        currencySymbol: '€',
+        currency: fallbackCurrency,
+        currencySymbol: getCurrencySymbol(fallbackCurrency),
         language: localPrefs.language || defaultLang,
-        timezone: localPrefs.timezone || 'Europe/Berlin (UTC+1)',
+        timezone: localPrefs.timezone || 'Europe/Zurich (UTC+1)',
         countSchedule: localPrefs.countSchedule || 'daily',
         defaultUnits: localPrefs.defaultUnits || 'metric',
         bbdAlertDays: Number(localPrefs.bbdAlertDays ?? 7),
@@ -271,6 +274,9 @@ export class RealSettingsService implements ISettingsService {
     try {
       if (settings.language) {
         i18n.setLanguageFromCodeOrLabel(settings.language);
+      }
+      if (settings.currency) {
+        i18n.setCurrency(settings.currency, true);
       }
       // Only send fields accepted by UpdateStoreDto:
       // name, address, city, country, postalCode, phone, email, currency, timezone
@@ -298,8 +304,9 @@ export class RealSettingsService implements ISettingsService {
       }
 
       const localPrefs = (activeStore && this.localStorePrefs[activeStore]) || {};
-      const currency = data.currency || settings.currency || localPrefs.currency || 'EUR';
-      const currencySymbol = currency === 'EUR' ? '€' : currency === 'USD' ? '$' : currency === 'GBP' ? '£' : currency;
+      const currency = settings.currency || data.currency || localPrefs.currency || i18n.getCurrency() || 'CHF';
+      const currencySymbol = getCurrencySymbol(currency);
+      i18n.setCurrency(currency, true);
 
       return {
         id: data.id || activeStore,
@@ -308,7 +315,7 @@ export class RealSettingsService implements ISettingsService {
         currency,
         currencySymbol,
         language: localPrefs.language || settings.language || 'English',
-        timezone: data.timezone || settings.timezone || localPrefs.timezone || 'Europe/Berlin (UTC+1)',
+        timezone: data.timezone || settings.timezone || localPrefs.timezone || 'Europe/Zurich (UTC+1)',
         countSchedule: localPrefs.countSchedule || settings.countSchedule || 'daily',
         defaultUnits: localPrefs.defaultUnits || settings.defaultUnits || 'metric',
         bbdAlertDays: Number(localPrefs.bbdAlertDays ?? settings.bbdAlertDays ?? 7),
@@ -316,6 +323,9 @@ export class RealSettingsService implements ISettingsService {
       };
     } catch (err) {
       logDebugFallback('SettingsService', '/stores/:id [PATCH]', err);
+      if (settings.currency) {
+        i18n.setCurrency(settings.currency, true);
+      }
       if (activeStore) {
         this.localStorePrefs[activeStore] = {
           ...(this.localStorePrefs[activeStore] || {}),
@@ -325,14 +335,15 @@ export class RealSettingsService implements ISettingsService {
       }
       const matchedStore = DEFAULT_STORES.find((s) => s.id === activeStore) || DEFAULT_STORES[0];
       const localPrefs = (activeStore && this.localStorePrefs[activeStore]) || {};
+      const fallbackCurrency = settings.currency || localPrefs.currency || i18n.getCurrency() || 'CHF';
       return {
         id: matchedStore.id,
         name: settings.name || localPrefs.name || matchedStore.name,
         address: settings.address || localPrefs.address || matchedStore.address,
-        currency: settings.currency || localPrefs.currency || 'EUR',
-        currencySymbol: '€',
+        currency: fallbackCurrency,
+        currencySymbol: getCurrencySymbol(fallbackCurrency),
         language: settings.language || localPrefs.language || 'English',
-        timezone: settings.timezone || localPrefs.timezone || 'Europe/Berlin (UTC+1)',
+        timezone: settings.timezone || localPrefs.timezone || 'Europe/Zurich (UTC+1)',
         countSchedule: settings.countSchedule || localPrefs.countSchedule || 'daily',
         defaultUnits: settings.defaultUnits || localPrefs.defaultUnits || 'metric',
         bbdAlertDays: Number(settings.bbdAlertDays ?? localPrefs.bbdAlertDays ?? 7),

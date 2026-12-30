@@ -7,9 +7,11 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { TopBar } from '@/components/ui/top-bar';
 import { Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
+import { SUPPORTED_CURRENCIES, SupportedCurrency, getCurrencySymbol } from '@/i18n/formatters';
 import { useI18n } from '@/i18n/I18nContext';
 import { inboundEmailService } from '@/services/inboundEmailService';
 import { settingsService } from '@/services/settingsService';
+import { vatSettingsService } from '@/services/vatSettingsService';
 import { StoreOption, StoreSettings } from '@/types/settings';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
@@ -21,6 +23,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,7 +32,8 @@ export default function StoreSettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, role, refreshUser } = useAuth();
-  const { t, metadata } = useI18n();
+  const { t, metadata, language, currency: activeCurrency, setCurrency: setGlobalCurrency } = useI18n();
+  const isDe = language === 'de';
 
   const canEditStore =
     (role as string) === 'admin' ||
@@ -47,6 +51,12 @@ export default function StoreSettingsScreen() {
   const [bbdDays, setBbdDays] = useState(7);
   const [countFreq, setCountFreq] = useState<'Daily' | 'Weekly' | 'Monthly'>('Daily');
   const [units, setUnits] = useState<'Metric' | 'Imperial'>('Metric');
+  const [selectedCurrency, setSelectedCurrency] = useState<SupportedCurrency>(activeCurrency);
+  const [defaultVatRate, setDefaultVatRate] = useState<number>(() =>
+    vatSettingsService.getDefaultRate(activeCurrency)
+  );
+  const [customVatRates, setCustomVatRates] = useState<number[]>([]);
+  const [customVatInput, setCustomVatInput] = useState('');
   const [showStoreModal, setShowStoreModal] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [showPermissionModal, setShowPermissionModal] = useState(false);
@@ -66,6 +76,11 @@ export default function StoreSettingsScreen() {
       }
       setStore(storeData);
       setStores(storeOptions);
+      const resolvedCurr = (storeData.currency || activeCurrency || 'CHF').toUpperCase() as SupportedCurrency;
+      setSelectedCurrency(resolvedCurr);
+      const vatCfg = await vatSettingsService.load(resolvedCurr);
+      setDefaultVatRate(vatSettingsService.getDefaultRate(resolvedCurr));
+      setCustomVatRates(vatCfg.customRates);
       setBbdDays(storeData.bbdAlertDays);
       setCountFreq(
         storeData.countSchedule === 'daily'
@@ -84,7 +99,61 @@ export default function StoreSettingsScreen() {
 
   useEffect(() => {
     loadStoreData();
+    const unsubVat = vatSettingsService.subscribe((cfg) => {
+      setDefaultVatRate(cfg.defaultVatRate);
+      setCustomVatRates(cfg.customRates);
+    });
+    return () => unsubVat();
   }, []);
+
+  const handleSelectCurrency = async (code: SupportedCurrency) => {
+    setSelectedCurrency(code);
+    setGlobalCurrency(code);
+    setStore((prev) =>
+      prev
+        ? { ...prev, currency: code, currencySymbol: getCurrencySymbol(code) }
+        : prev
+    );
+    // Persist immediately so currency change takes effect across all screens even without tapping Save
+    try {
+      await settingsService.updateStoreSettings({ currency: code });
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2000);
+    } catch {
+      // Already applied locally via i18n/SecureStore
+    }
+  };
+
+  const handleSelectDefaultVat = async (rate: number) => {
+    await vatSettingsService.setDefaultVatRate(rate);
+    setDefaultVatRate(rate);
+    setSavedSuccess(true);
+    setTimeout(() => setSavedSuccess(false), 2000);
+  };
+
+  const handleAddCustomVat = async () => {
+    const parsed = parseFloat(customVatInput.replace(',', '.'));
+    if (isNaN(parsed) || parsed < 0 || parsed > 50) {
+      Alert.alert(
+        isDe ? 'Ungültiger MwSt.-Satz' : 'Invalid VAT Rate',
+        isDe
+          ? 'Bitte geben Sie einen gültigen Prozentsatz zwischen 0 und 50 ein (z. B. 2.6 oder 8.1).'
+          : 'Please enter a valid VAT percentage between 0 and 50 (e.g. 2.6 or 8.1).'
+      );
+      return;
+    }
+    const updated = await vatSettingsService.addCustomVatRate(parsed);
+    setDefaultVatRate(updated.defaultVatRate);
+    setCustomVatRates(updated.customRates);
+    setCustomVatInput('');
+    setSavedSuccess(true);
+    setTimeout(() => setSavedSuccess(false), 2000);
+  };
+
+  const handleRemoveCustomVat = async (rate: number) => {
+    const updated = await vatSettingsService.removeCustomVatRate(rate);
+    setCustomVatRates(updated.customRates);
+  };
 
   const handleSwitchStore = async (storeId: string) => {
     try {
@@ -128,7 +197,7 @@ export default function StoreSettingsScreen() {
       const updated = await settingsService.updateStoreSettings({
         name: store.name,
         address: store.address,
-        currency: store.currency,
+        currency: selectedCurrency,
         timezone: store.timezone,
         bbdAlertDays: bbdDays,
         countSchedule: countFreq.toLowerCase() as any,
@@ -257,15 +326,125 @@ export default function StoreSettingsScreen() {
         <Card style={styles.formCard}>
           <SectionHeader title={t('settings.language.title')} />
 
-          <View style={styles.fieldRow}>
-            <Text style={styles.fieldLabel}>Operating Currency</Text>
-            <Text style={styles.fieldVal}>{store.currency} ({store.currencySymbol})</Text>
+          <View style={styles.controlGroup}>
+            <View style={styles.fieldRowNoBorder}>
+              <Text style={styles.fieldLabel}>
+                {isDe ? 'Währung (Standard)' : 'Operating Currency'}
+              </Text>
+              <Text style={styles.fieldVal}>
+                {selectedCurrency} ({getCurrencySymbol(selectedCurrency)})
+              </Text>
+            </View>
+            <View style={styles.currencyPillsRow}>
+              {SUPPORTED_CURRENCIES.map((c) => {
+                const active = selectedCurrency === c.code;
+                return (
+                  <Pressable
+                    key={c.code}
+                    onPress={() => handleSelectCurrency(c.code)}
+                    style={({ pressed }) => [
+                      styles.currencyPill,
+                      active && styles.currencyPillActive,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.currencyPillText,
+                        active && styles.currencyPillTextActive,
+                      ]}
+                    >
+                      {c.code === c.symbol ? c.code : `${c.code} (${c.symbol})`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
 
-          <View style={styles.fieldRow}>
-            <Text style={styles.fieldLabel}>{t('settings.items.language')}</Text>
-            <Text style={styles.fieldVal}>{metadata.flag} {metadata.nativeName}</Text>
+          <View style={styles.controlGroup}>
+            <View style={styles.fieldRowNoBorder}>
+              <Text style={styles.fieldLabel}>
+                {isDe ? 'Standard-MwSt. / Steuersätze' : 'Default VAT / Tax Rates'}
+              </Text>
+              <Text style={styles.fieldVal}>{defaultVatRate}%</Text>
+            </View>
+            <View style={styles.currencyPillsRow}>
+              {vatSettingsService.getAvailableRates(selectedCurrency).map((rate) => {
+                const active = defaultVatRate === rate;
+                const isCustom = customVatRates.includes(rate);
+                return (
+                  <Pressable
+                    key={String(rate)}
+                    onPress={() => handleSelectDefaultVat(rate)}
+                    onLongPress={isCustom ? () => handleRemoveCustomVat(rate) : undefined}
+                    style={({ pressed }) => [
+                      styles.currencyPill,
+                      active && styles.currencyPillActive,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.currencyPillText,
+                        active && styles.currencyPillTextActive,
+                      ]}
+                    >
+                      {rate}%
+                    </Text>
+                    {isCustom && (
+                      <Pressable
+                        onPress={() => handleRemoveCustomVat(rate)}
+                        hitSlop={6}
+                        style={{ marginLeft: 4 }}
+                      >
+                        <VectorIcon
+                          name="X"
+                          size={11}
+                          color={active ? '#ffffff' : Colors.neutral.textTertiary}
+                        />
+                      </Pressable>
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+            <View style={styles.customVatRow}>
+              <TextInput
+                value={customVatInput}
+                onChangeText={setCustomVatInput}
+                placeholder={isDe ? 'Eigener MwSt.-Satz % (z. B. 2.6, 8.1)' : 'Custom VAT % (e.g. 2.6, 8.1)'}
+                placeholderTextColor={Colors.neutral.textTertiary}
+                keyboardType="decimal-pad"
+                autoComplete="off"
+                textContentType="none"
+                importantForAutofill="no"
+                returnKeyType="done"
+                onSubmitEditing={handleAddCustomVat}
+                style={styles.customVatInput}
+              />
+              <Pressable
+                onPress={handleAddCustomVat}
+                style={({ pressed }) => [styles.customVatAddBtn, pressed && styles.pressed]}
+              >
+                <VectorIcon name="Plus" size={14} color="#ffffff" />
+                <Text style={styles.customVatAddBtnText}>
+                  {isDe ? 'Setzen' : 'Set'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
+
+          <Pressable
+            onPress={() => router.push('/settings/language' as any)}
+            style={styles.fieldRow}
+          >
+            <Text style={styles.fieldLabel}>{t('settings.items.language')}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Text style={styles.fieldVal}>{metadata.flag} {metadata.nativeName}</Text>
+              <VectorIcon name="ChevronRight" size={14} color={Colors.neutral.textTertiary} />
+            </View>
+          </Pressable>
 
           <View style={styles.fieldRow}>
             <Text style={styles.fieldLabel}>Time Zone</Text>
@@ -521,6 +700,70 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.xs,
     borderBottomWidth: 1,
     borderBottomColor: Colors.neutral.borderLight,
+  },
+  fieldRowNoBorder: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  currencyPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+    marginTop: 4,
+  },
+  currencyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.neutral.surface,
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+  },
+  currencyPillActive: {
+    backgroundColor: Colors.brand.primary,
+    borderColor: Colors.brand.primary,
+  },
+  currencyPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.neutral.textSecondary,
+  },
+  currencyPillTextActive: {
+    color: '#ffffff',
+  },
+  customVatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    marginTop: 6,
+  },
+  customVatInput: {
+    flex: 1,
+    height: 38,
+    backgroundColor: Colors.neutral.surface,
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+    borderRadius: Radius.lg,
+    paddingHorizontal: Spacing.sm,
+    fontSize: 13,
+    color: Colors.neutral.textPrimary,
+  },
+  customVatAddBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 38,
+    paddingHorizontal: 14,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.brand.primary,
+  },
+  customVatAddBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#ffffff',
   },
   fieldLabel: {
     fontSize: 12,

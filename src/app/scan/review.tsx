@@ -10,6 +10,7 @@ import { useI18n } from '@/i18n/I18nContext';
 import { inventoryService } from '@/services/inventoryService';
 import { ocrService } from '@/services/ocrService';
 import { Recipe, recipeService } from '@/services/recipeService';
+import { vatSettingsService } from '@/services/vatSettingsService';
 import { InventoryItem } from '@/types/inventory';
 import { OcrDuplicateCheckResult, OcrItem, OcrReport } from '@/types/ocr';
 import { AmountBasis, calculateNetAmount } from '@/utils/netGrossCalculator';
@@ -36,7 +37,8 @@ export default function OCRReviewScreen() {
     reportData?: string;
     documentType?: string;
   }>();
-  const { t, formatCurrency, formatDate } = useI18n();
+  const { t, language, currency, formatCurrency, formatDate } = useI18n();
+  const isDe = language === 'de';
 
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -56,7 +58,21 @@ export default function OCRReviewScreen() {
   const [amountBasis, setAmountBasis] = useState<AmountBasis>(
     () => report?.amountBasis || (isGoodsReceipt ? 'net' : 'gross')
   );
-  const [vatRate, setVatRate] = useState<number>(() => report?.vatRate ?? (isGoodsReceipt ? 7 : 19));
+  const [vatRate, setVatRate] = useState<number>(
+    () => report?.vatRate ?? vatSettingsService.getDefaultRate(currency)
+  );
+  const [customVatInput, setCustomVatInput] = useState<string>(
+    () => String(report?.vatRate ?? vatSettingsService.getDefaultRate(currency))
+  );
+  const [availableVatRates, setAvailableVatRates] = useState<number[]>(() =>
+    vatSettingsService.getAvailableRates(currency)
+  );
+
+  useEffect(() => {
+    void vatSettingsService.load(currency).then(() => {
+      setAvailableVatRates(vatSettingsService.getAvailableRates(currency));
+    });
+  }, [currency]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
   const [duplicateCheck, setDuplicateCheck] = useState<OcrDuplicateCheckResult | null>(null);
@@ -484,11 +500,14 @@ export default function OCRReviewScreen() {
                 </View>
 
                 {amountBasis === 'gross' && (
-                  <View style={styles.vatChipRow}>
-                    {[7, 19, 0].map((rate) => (
+                  <View style={[styles.vatChipRow, { flexWrap: 'wrap' }]}>
+                    {availableVatRates.map((rate) => (
                       <Pressable
-                        key={rate}
-                        onPress={() => setVatRate(rate)}
+                        key={String(rate)}
+                        onPress={() => {
+                          setVatRate(rate);
+                          setCustomVatInput(String(rate));
+                        }}
                         style={[
                           styles.vatChip,
                           vatRate === rate && styles.vatChipActive,
@@ -504,6 +523,45 @@ export default function OCRReviewScreen() {
                         </Text>
                       </Pressable>
                     ))}
+                    <TextInput
+                      value={customVatInput}
+                      onChangeText={(txt) => {
+                        setCustomVatInput(txt);
+                        const parsed = parseFloat(txt.replace(',', '.'));
+                        if (!isNaN(parsed) && parsed >= 0 && parsed <= 50) {
+                          setVatRate(Math.round(parsed * 100) / 100);
+                        }
+                      }}
+                      onEndEditing={() => {
+                        const parsed = parseFloat(customVatInput.replace(',', '.'));
+                        if (!isNaN(parsed) && parsed >= 0 && parsed <= 50) {
+                          void vatSettingsService.addCustomVatRate(parsed).then(() => {
+                            setAvailableVatRates(vatSettingsService.getAvailableRates(currency));
+                          });
+                        }
+                      }}
+                      keyboardType="decimal-pad"
+                      placeholder={isDe ? 'MwSt %' : 'VAT %'}
+                      placeholderTextColor={Colors.neutral.textTertiary}
+                      autoComplete="off"
+                      textContentType="none"
+                      importantForAutofill="no"
+                      style={{
+                        width: 62,
+                        height: 32,
+                        backgroundColor: '#ffffff',
+                        borderWidth: 1,
+                        borderColor: Colors.neutral.border,
+                        borderRadius: Radius.full,
+                        paddingHorizontal: 8,
+                        paddingVertical: 0,
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: Colors.neutral.textPrimary,
+                        textAlign: 'center',
+                        textAlignVertical: 'center',
+                      }}
+                    />
                   </View>
                 )}
               </View>

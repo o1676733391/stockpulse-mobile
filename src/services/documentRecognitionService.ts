@@ -795,7 +795,7 @@ export async function applyDocumentAutoAssignment(
         }
       }
 
-      const itemsToImport: Array<Partial<InventoryItem>> = recognition.previewItems.map((pi) => {
+      const itemsToImport: Array<Partial<InventoryItem>> = recognition.previewItems.map((pi, idx) => {
         const netQty = calculateNetQuantity(pi.quantity || 0, pi.weightBasis || 'net', pi.tareWeight || 0).netQuantity;
         const netPrice = calculateNetAmount(
           pi.unitPrice || 0,
@@ -805,7 +805,7 @@ export async function applyDocumentAutoAssignment(
 
         return {
           name: pi.name,
-          sku: pi.sku || `SKU-${Date.now().toString().slice(-4)}`,
+          sku: pi.sku || `SKU-${Date.now().toString().slice(-4)}-${idx + 1}`,
           category:
             pi.category ||
             (pi.name.toLowerCase().includes('bier') ||

@@ -73,7 +73,7 @@ export default function RegisterScreen() {
   const insets = useSafeAreaInsets();
   const { register, registerRestaurant } = useAuth();
   const [registrationType, setRegistrationType] = React.useState('RESTAURANT');
-  const { t, language: appLanguage, setLanguage: setAppLanguage } = useI18n();
+  const { t, language: appLanguage, setLanguage: setAppLanguage, setCurrency: setAppCurrency } = useI18n();
 
   const [step, setStep] = useState(0);
 
@@ -1041,6 +1041,25 @@ export default function RegisterScreen() {
                       key={c.code}
                       onPress={() => {
                         setCountry(label);
+                        if (c.code === 'CH') {
+                          setCurrency('CHF');
+                          setAppCurrency('CHF');
+                          setTimezone('Europe/Zurich');
+                        } else if (c.code === 'GB') {
+                          setCurrency('GBP');
+                          setAppCurrency('GBP');
+                          setTimezone('Europe/London');
+                        } else if (c.code === 'US') {
+                          setCurrency('USD');
+                          setAppCurrency('USD');
+                          setTimezone('America/New_York');
+                        } else {
+                          setCurrency('EUR');
+                          setAppCurrency('EUR');
+                          if (c.code === 'AT') setTimezone('Europe/Vienna');
+                          else if (c.code === 'FR') setTimezone('Europe/Paris');
+                          else setTimezone('Europe/Berlin');
+                        }
                         setPickerType(null);
                       }}
                       style={styles.pickerOption}
@@ -1059,6 +1078,7 @@ export default function RegisterScreen() {
                     key={c.code}
                     onPress={() => {
                       setCurrency(c.code);
+                      setAppCurrency(c.code as any);
                       setPickerType(null);
                     }}
                     style={styles.pickerOption}

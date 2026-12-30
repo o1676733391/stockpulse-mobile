@@ -36,6 +36,7 @@ export default function RecipeDetailScreen() {
   const [showDeductModal, setShowDeductModal] = useState(false);
   const [portionsToDeduct, setPortionsToDeduct] = useState('1');
   const [deducting, setDeducting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const loadRecipe = useCallback(async () => {
     if (!id) return;
@@ -62,7 +63,7 @@ export default function RecipeDetailScreen() {
   );
 
   const handleDelete = () => {
-    if (!recipe) return;
+    if (!recipe || deleting) return;
     Alert.alert(
       t('recipes.deleteConfirmTitle', { defaultValue: 'Delete Recipe' }),
       t('recipes.deleteConfirmMessage', {
@@ -76,10 +77,17 @@ export default function RecipeDetailScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
+              setDeleting(true);
               await recipeService.deleteRecipe(recipe.id);
-              router.back();
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/recipes' as any);
+              }
             } catch (err: any) {
               Alert.alert('Delete Failed', err?.message || 'Unable to delete recipe');
+            } finally {
+              setDeleting(false);
             }
           },
         },
@@ -316,24 +324,56 @@ export default function RecipeDetailScreen() {
             onPress={() => setShowDeductModal(true)}
             style={({ pressed }) => [styles.primaryActionBtn, pressed && styles.pressed]}
           >
-            <VectorIcon name="TrendingDown" size={18} color="#ffffff" />
-            <Text style={styles.primaryActionText}>{t('recipes.executeDeduction')}</Text>
+            <VectorIcon name="TrendingDown" size={16} color="#ffffff" />
+            <Text
+              style={styles.primaryActionText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.78}
+            >
+              {t('recipes.executeDeduction')}
+            </Text>
           </Pressable>
 
           <Pressable
             onPress={() => router.push(`/recipes/edit?id=${recipe.id}` as any)}
             style={({ pressed }) => [styles.secondaryActionBtn, pressed && styles.pressed]}
           >
-            <VectorIcon name="Pencil" size={18} color={Colors.neutral.textPrimary} />
-            <Text style={styles.secondaryActionText}>{t('common.edit')}</Text>
+            <VectorIcon name="Pencil" size={16} color={Colors.neutral.textPrimary} />
+            <Text
+              style={styles.secondaryActionText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              {t('common.edit')}
+            </Text>
           </Pressable>
 
           <Pressable
             onPress={handleDelete}
-            style={({ pressed }) => [styles.dangerActionBtn, pressed && styles.pressed]}
+            disabled={deleting}
+            style={({ pressed }) => [
+              styles.dangerActionBtn,
+              deleting && styles.btnDisabled,
+              pressed && styles.pressed,
+            ]}
           >
-            <VectorIcon name="Trash2" size={18} color={Colors.critical.main} />
-            <Text style={styles.dangerActionText}>{t('common.delete')}</Text>
+            {deleting ? (
+              <ActivityIndicator size="small" color={Colors.critical.main} />
+            ) : (
+              <>
+                <VectorIcon name="Trash2" size={16} color={Colors.critical.main} />
+                <Text
+                  style={styles.dangerActionText}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
+                  {t('common.delete')}
+                </Text>
+              </>
+            )}
           </Pressable>
         </View>
       </ScrollView>
@@ -646,15 +686,17 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.brand.primary,
     borderRadius: Radius.xl,
     paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     ...Shadows.card,
   },
   primaryActionText: {
     color: '#ffffff',
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
   },
   secondaryActionBtn: {
     flex: 1,
@@ -664,15 +706,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: Radius.xl,
     paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.xs + 2,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 4,
     ...Shadows.card,
   },
   secondaryActionText: {
     color: Colors.neutral.textPrimary,
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
   },
   dangerActionBtn: {
     flex: 1,
@@ -682,15 +726,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: Radius.xl,
     paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.xs + 2,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 4,
     ...Shadows.card,
   },
   dangerActionText: {
     color: Colors.critical.main,
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
   },
   modalOverlay: {
     flex: 1,

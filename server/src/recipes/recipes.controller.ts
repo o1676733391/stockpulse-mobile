@@ -121,7 +121,7 @@ export class RecipesController {
   }
 
   @Delete(':id')
-  @Roles('admin', 'superadmin', 'manager')
+  @Roles('admin', 'superadmin', 'manager', 'supervisor')
   @ApiOperation({ summary: 'Soft delete a recipe' })
   @ApiResponse({
     status: 200,

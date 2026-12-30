@@ -6,6 +6,7 @@ import { useI18n } from '@/i18n/I18nContext';
 import { customUnitService, DEFAULT_UNITS } from '@/services/customUnitService';
 import { inventoryService } from '@/services/inventoryService';
 import { UpperGroup, upperGroupService } from '@/services/upperGroupService';
+import { vatSettingsService } from '@/services/vatSettingsService';
 import { InventoryItem } from '@/types/inventory';
 import {
   AmountBasis,
@@ -41,7 +42,7 @@ export function AddEditInventoryModal({
   initialItem,
 }: AddEditInventoryModalProps) {
   const insets = useSafeAreaInsets();
-  const { t, language, formatCurrency } = useI18n();
+  const { t, language, currency, currencySymbol, formatCurrency } = useI18n();
   const isDe = language === 'de';
   const isEdit = !!initialItem;
 
@@ -57,7 +58,13 @@ export function AddEditInventoryModal({
   const [safetyStock, setSafetyStock] = useState('0');
   const [costPerUnit, setCostPerUnit] = useState('0');
   const [costInputBasis, setCostInputBasis] = useState<AmountBasis>('net');
-  const [costVatRate, setCostVatRate] = useState<number>(7);
+  const [costVatRate, setCostVatRate] = useState<number>(() =>
+    vatSettingsService.getDefaultRate(currency)
+  );
+  const [customVatInput, setCustomVatInput] = useState('');
+  const [availableVatRates, setAvailableVatRates] = useState<number[]>(() =>
+    vatSettingsService.getAvailableRates(currency)
+  );
   const [storageArea, setStorageArea] = useState('');
   const [shelfLifeDays, setShelfLifeDays] = useState('0');
   const [barcode, setBarcode] = useState('');
@@ -118,6 +125,20 @@ export function AddEditInventoryModal({
   }, [visible, initialItem, language]);
 
   useEffect(() => {
+    let mounted = true;
+    const syncVat = () => {
+      if (!mounted) return;
+      setAvailableVatRates(vatSettingsService.getAvailableRates(currency));
+    };
+    void vatSettingsService.load(currency).then(syncVat);
+    const unsubVat = vatSettingsService.subscribe(syncVat);
+    return () => {
+      mounted = false;
+      unsubVat();
+    };
+  }, [visible, currency]);
+
+  useEffect(() => {
     if (initialItem) {
       setSku(initialItem.sku || '');
       setName(initialItem.name || '');
@@ -126,19 +147,30 @@ export function AddEditInventoryModal({
       setTargetStock(String(initialItem.targetStock ?? 0));
       setSafetyStock(String(initialItem.safetyStock ?? 0));
       setCostPerUnit(String(initialItem.costPerUnit ?? 0));
+      setCostInputBasis('net');
+      const initialVat =
+        initialItem.defaultVatRate !== undefined
+          ? initialItem.defaultVatRate
+          : vatSettingsService.getDefaultRate(currency);
+      setCostVatRate(initialVat);
+      setCustomVatInput(String(initialVat));
       setStorageArea(initialItem.storageArea || '');
       setShelfLifeDays(String(initialItem.shelfLifeDays ?? 0));
       setBarcode(initialItem.barcode || '');
       setInitialStock(String(initialItem.physicalStock ?? 0));
+      setStockInputBasis('net');
       setTareWeight('0');
       setUnitManuallySelected(true);
     } else {
+      const defVat = vatSettingsService.getDefaultRate(currency);
       setSku(`ART-${Math.floor(1000 + Math.random() * 9000)}`);
       setName('');
       setUnit('pcs');
       setTargetStock('0');
       setSafetyStock('0');
       setCostPerUnit('0');
+      setCostVatRate(defVat);
+      setCustomVatInput(String(defVat));
       setStorageArea('');
       setShelfLifeDays('0');
       setBarcode('');
@@ -153,7 +185,7 @@ export function AddEditInventoryModal({
     setShowNewUnitForm(false);
     setNewUnitName('');
     setErrorMessage(null);
-  }, [initialItem, visible]);
+  }, [initialItem, visible, currency]);
 
   const handleCreateCustomUpperGroup = async () => {
     const trimmed = newGroupName.trim();
@@ -177,6 +209,19 @@ export function AddEditInventoryModal({
     setUnitManuallySelected(true);
     setNewUnitName('');
     setShowNewUnitForm(false);
+  };
+
+  const handleApplyCustomVat = async (rawText: string, saveToPresets: boolean = false) => {
+    setCustomVatInput(rawText);
+    const parsed = parseFloat(rawText.replace(',', '.'));
+    if (!isNaN(parsed) && parsed >= 0 && parsed <= 50) {
+      const rounded = Math.round(parsed * 100) / 100;
+      setCostVatRate(rounded);
+      if (saveToPresets) {
+        await vatSettingsService.addCustomVatRate(rounded);
+        setAvailableVatRates(vatSettingsService.getAvailableRates(currency));
+      }
+    }
   };
 
   const handleSave = async () => {
@@ -224,6 +269,34 @@ export function AddEditInventoryModal({
         };
 
         const updated = await inventoryService.updateItem(initialItem.id, payload);
+
+        // If user also adjusted the current physical stock in the edit modal, apply delta via stock adjustment
+        const prevPhys = Number(initialItem.physicalStock ?? 0);
+        const desiredPhys = netStockCalc.netQuantity;
+        const stockDelta = Math.round((desiredPhys - prevPhys) * 10000) / 10000;
+        if (Math.abs(stockDelta) > 0.0001) {
+          try {
+            await inventoryService.adjustStock(
+              initialItem.id,
+              stockDelta,
+              'MANUAL_CORRECTION',
+              'Updated current stock via item edit'
+            );
+            updated.physicalStock = desiredPhys;
+            updated.theoreticalStock = desiredPhys;
+            updated.status =
+              desiredPhys <= 0
+                ? 'critical'
+                : safetyNum > 0 && desiredPhys < safetyNum
+                ? 'low'
+                : targetNum > 0 && desiredPhys > targetNum * 1.5
+                ? 'overstock'
+                : 'healthy';
+          } catch {
+            // Metadata update already succeeded; keep returned stock if adjustment failed
+          }
+        }
+
         onSuccess(updated);
         onClose();
       } else {
@@ -299,7 +372,14 @@ export function AddEditInventoryModal({
             {/* Upper Group (Obergruppe / Kategorie) Selector */}
             <View style={styles.fieldGroup}>
               <View style={styles.labelWithActionRow}>
-                <Text style={styles.label}>{t('itemModal.upperGroupLabel')}</Text>
+                <Text
+                  style={[styles.label, { flex: 1 }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                >
+                  {t('itemModal.upperGroupLabel')}
+                </Text>
                 <Pressable
                   onPress={() => setShowNewGroupForm((prev) => !prev)}
                   style={styles.addGroupInlineBtn}
@@ -309,8 +389,8 @@ export function AddEditInventoryModal({
                     size={13}
                     color={Colors.brand.primary}
                   />
-                  <Text style={styles.addGroupInlineText}>
-                    {t('upperGroups.createNew').replace(/^\+\s*/, '')}
+                  <Text style={styles.addGroupInlineText} numberOfLines={1}>
+                    {isDe ? 'Neue Obergruppe' : 'New Group'}
                   </Text>
                 </Pressable>
               </View>
@@ -385,6 +465,9 @@ export function AddEditInventoryModal({
                       onChangeText={setNewGroupName}
                       placeholder={t('itemModal.newGroupInputPlaceholder')}
                       placeholderTextColor={Colors.neutral.textTertiary}
+                      autoComplete="off"
+                      textContentType="none"
+                      importantForAutofill="no"
                       style={[styles.input, { flex: 1 }]}
                     />
                     <Pressable
@@ -441,7 +524,14 @@ export function AddEditInventoryModal({
             {/* SKU & Name Row */}
             <View style={styles.formRow}>
               <View style={[styles.formCol, { flex: 1 }]}>
-                <Text style={styles.label}>{t('inventory.skuCode')} *</Text>
+                <Text
+                  style={styles.label}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  {isDe ? 'Art.-Nr. (SKU) *' : `${t('inventory.skuCode')} *`}
+                </Text>
                 <TextInput
                   value={sku}
                   onChangeText={setSku}
@@ -449,17 +539,25 @@ export function AddEditInventoryModal({
                   placeholderTextColor={Colors.neutral.textTertiary}
                   editable={!isEdit}
                   autoCapitalize="characters"
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                   style={[styles.input, isEdit && styles.inputDisabled]}
                 />
               </View>
 
               <View style={[styles.formCol, { flex: 2 }]}>
-                <Text style={styles.label}>{t('itemModal.nameLabel')}</Text>
+                <Text style={styles.label} numberOfLines={1}>
+                  {t('itemModal.nameLabel')}
+                </Text>
                 <TextInput
                   value={name}
                   onChangeText={setName}
                   placeholder={t('itemModal.namePlaceholder')}
                   placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                   style={styles.input}
                 />
               </View>
@@ -554,35 +652,45 @@ export function AddEditInventoryModal({
             {/* Par Level & Safety Stock */}
             <View style={styles.formRow}>
               <View style={[styles.formCol, { flex: 1 }]}>
-                <Text style={styles.label}>{t('inventory.targetStock')}</Text>
+                <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                  {t('inventory.targetStock')}
+                </Text>
                 <TextInput
                   value={targetStock}
                   onChangeText={setTargetStock}
-                  keyboardType="numeric"
+                  keyboardType="decimal-pad"
                   placeholder="0"
                   placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                   style={styles.input}
                 />
               </View>
 
               <View style={[styles.formCol, { flex: 1 }]}>
-                <Text style={styles.label}>{t('inventory.safetyStock')}</Text>
+                <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                  {t('inventory.safetyStock')}
+                </Text>
                 <TextInput
                   value={safetyStock}
                   onChangeText={setSafetyStock}
-                  keyboardType="numeric"
+                  keyboardType="decimal-pad"
                   placeholder="0"
                   placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                   style={styles.input}
                 />
               </View>
             </View>
 
-            {/* Cost & Initial Stock */}
+            {/* Cost & Current / Initial Stock */}
             <View style={styles.formRow}>
               <View style={[styles.formCol, { flex: 1 }]}>
-                <Text style={styles.label}>
-                  {t('inventory.costPerUnit')} (€ · {costInputBasis === 'net' ? t('netGross.netShort', { defaultValue: 'Net' }) : t('netGross.grossShort', { defaultValue: 'Gross' })})
+                <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                  {t('inventory.costPerUnit')} ({currencySymbol} · {costInputBasis === 'net' ? t('netGross.netShort', { defaultValue: 'Net' }) : t('netGross.grossShort', { defaultValue: 'Gross' })})
                 </Text>
                 <TextInput
                   value={costPerUnit}
@@ -590,25 +698,32 @@ export function AddEditInventoryModal({
                   keyboardType="decimal-pad"
                   placeholder="0"
                   placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                   style={styles.input}
                 />
               </View>
 
-              {!isEdit && (
-                <View style={[styles.formCol, { flex: 1 }]}>
-                  <Text style={styles.label}>
-                    {t('inventory.initialStock')} ({stockInputBasis === 'net' ? t('netGross.netShort', { defaultValue: 'Net' }) : t('netGross.grossShort', { defaultValue: 'Gross' })})
-                  </Text>
-                  <TextInput
-                    value={initialStock}
-                    onChangeText={setInitialStock}
-                    keyboardType="decimal-pad"
-                    placeholder="0"
-                    placeholderTextColor={Colors.neutral.textTertiary}
-                    style={styles.input}
-                  />
-                </View>
-              )}
+              <View style={[styles.formCol, { flex: 1 }]}>
+                <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                  {isEdit
+                    ? t('inventory.currentStock', { defaultValue: isDe ? 'Ist-Bestand' : 'Current Stock' })
+                    : t('inventory.initialStock')}{' '}
+                  ({stockInputBasis === 'net' ? t('netGross.netShort', { defaultValue: 'Net' }) : t('netGross.grossShort', { defaultValue: 'Gross' })})
+                </Text>
+                <TextInput
+                  value={initialStock}
+                  onChangeText={setInitialStock}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                  placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
+                  style={styles.input}
+                />
+              </View>
             </View>
 
             {/* Net vs Gross (VAT & Tare) Determination Panel */}
@@ -649,52 +764,87 @@ export function AddEditInventoryModal({
                     </Pressable>
                   ))}
                 </View>
-
-                {costInputBasis === 'gross' && (
-                  <View style={styles.miniPillGroup}>
-                    {[7, 19].map((rate) => (
-                      <Pressable
-                        key={rate}
-                        onPress={() => setCostVatRate(rate)}
-                        style={[
-                          styles.miniPill,
-                          costVatRate === rate && styles.miniPillActiveAmber,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.miniPillText,
-                            costVatRate === rate && styles.miniPillTextActiveAmber,
-                          ]}
-                        >
-                          {rate}%
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
               </View>
 
               {costInputBasis === 'gross' && (
-                <Text style={styles.netCalculatedHint}>
-                  {t('netGross.computedNetCost', {
-                    net: formatCurrency(
-                      calculateNetAmount(
-                        parseFloat(costPerUnit.replace(',', '.')) || 0,
-                        'gross',
-                        costVatRate,
-                      ).netAmount,
-                    ),
-                    vat: costVatRate,
-                    defaultValue: `Saved Inventory Net Cost: ${formatCurrency(
-                      calculateNetAmount(
-                        parseFloat(costPerUnit.replace(',', '.')) || 0,
-                        'gross',
-                        costVatRate,
-                      ).netAmount,
-                    )} (excl. ${costVatRate}% VAT)`,
-                  })}
-                </Text>
+                <>
+                  <View style={styles.netGrossToggleRow}>
+                    <Text style={styles.netGrossMiniLabel}>
+                      {isDe ? 'MwSt.-Satz:' : 'VAT Rate:'}
+                    </Text>
+                    <View style={styles.vatRatesWrap}>
+                      {availableVatRates.map((rate) => (
+                        <Pressable
+                          key={String(rate)}
+                          onPress={() => {
+                            setCostVatRate(rate);
+                            setCustomVatInput(String(rate));
+                          }}
+                          style={[
+                            styles.miniPill,
+                            styles.vatRateChip,
+                            costVatRate === rate && styles.miniPillActiveAmber,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.miniPillText,
+                              costVatRate === rate && styles.miniPillTextActiveAmber,
+                            ]}
+                          >
+                            {rate}%
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+
+                  <View style={styles.customVatInlineRow}>
+                    <Text style={styles.netGrossMiniLabel}>
+                      {isDe ? 'Eigene MwSt. (%):' : 'Custom VAT (%):'}
+                    </Text>
+                    <TextInput
+                      value={customVatInput}
+                      onChangeText={(txt) => void handleApplyCustomVat(txt, false)}
+                      onEndEditing={() => void handleApplyCustomVat(customVatInput, true)}
+                      keyboardType="decimal-pad"
+                      placeholder="8.1"
+                      placeholderTextColor={Colors.neutral.textTertiary}
+                      autoComplete="off"
+                      textContentType="none"
+                      importantForAutofill="no"
+                      style={styles.vatMiniInput}
+                    />
+                    <Pressable
+                      onPress={() => void handleApplyCustomVat(customVatInput, true)}
+                      style={styles.saveVatBtn}
+                    >
+                      <Text style={styles.saveVatBtnText}>
+                        {isDe ? 'Übernehmen' : 'Apply'}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <Text style={styles.netCalculatedHint}>
+                    {t('netGross.computedNetCost', {
+                      net: formatCurrency(
+                        calculateNetAmount(
+                          parseFloat(costPerUnit.replace(',', '.')) || 0,
+                          'gross',
+                          costVatRate,
+                        ).netAmount,
+                      ),
+                      vat: costVatRate,
+                      defaultValue: `Saved Inventory Net Cost: ${formatCurrency(
+                        calculateNetAmount(
+                          parseFloat(costPerUnit.replace(',', '.')) || 0,
+                          'gross',
+                          costVatRate,
+                        ).netAmount,
+                      )} (excl. ${costVatRate}% VAT)`,
+                    })}
+                  </Text>
+                </>
               )}
 
               {!isEdit && (
@@ -769,6 +919,9 @@ export function AddEditInventoryModal({
                   onChangeText={setStorageArea}
                   placeholder={t('itemModal.zoneLabel')}
                   placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                   style={styles.input}
                 />
               </View>
@@ -783,6 +936,9 @@ export function AddEditInventoryModal({
                   keyboardType="numeric"
                   placeholder="0"
                   placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                   style={styles.input}
                 />
               </View>
@@ -796,6 +952,9 @@ export function AddEditInventoryModal({
                 onChangeText={setBarcode}
                 placeholder="z. B. 8935001234567"
                 placeholderTextColor={Colors.neutral.textTertiary}
+                autoComplete="off"
+                textContentType="none"
+                importantForAutofill="no"
                 style={styles.input}
               />
             </View>
@@ -914,6 +1073,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: Spacing.xs,
   },
   label: {
     fontSize: 12,
@@ -925,6 +1085,7 @@ const styles = StyleSheet.create({
   addGroupInlineBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
     gap: 4,
     paddingHorizontal: 8,
     paddingVertical: 4,
@@ -1157,5 +1318,50 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     fontSize: 12,
     color: Colors.neutral.textPrimary,
+  },
+  vatRatesWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+    flex: 1,
+  },
+  vatRateChip: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+  },
+  customVatInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    marginTop: 2,
+  },
+  vatMiniInput: {
+    width: 68,
+    height: 34,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#86efac',
+    borderRadius: Radius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 0,
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.neutral.textPrimary,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+  },
+  saveVatBtn: {
+    paddingHorizontal: 12,
+    height: 34,
+    borderRadius: Radius.sm,
+    backgroundColor: '#059669',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveVatBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#ffffff',
   },
 });

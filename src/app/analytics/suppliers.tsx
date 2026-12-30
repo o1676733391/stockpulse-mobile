@@ -21,7 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 export default function SuppliersScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { t } = useI18n();
+  const { t, formatCurrency, currencySymbol } = useI18n();
 
   const [suppliers] = useState<SupplierPerformance[]>(() =>
     JSON.parse(JSON.stringify(INITIAL_SUPPLIER_PERF))
@@ -79,7 +79,7 @@ export default function SuppliersScreen() {
 
           <Card style={styles.metricCard}>
             <Text style={[styles.metricNum, { color: Colors.brand.dark }]}>
-              €{(totalYtdSpend / 1000).toFixed(1)}k
+              {currencySymbol} {(totalYtdSpend / 1000).toFixed(1)}k
             </Text>
             <Text style={styles.metricLabel}>YTD Spend</Text>
           </Card>
@@ -153,7 +153,7 @@ export default function SuppliersScreen() {
                     <Text style={styles.lastDeliveryBold}>{s.lastDelivery}</Text>
                   </Text>
                   <Text style={styles.ytdSpendText}>
-                    €{s.ytdSpend.toLocaleString()} YTD
+                    {formatCurrency(s.ytdSpend, undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })} YTD
                   </Text>
                 </View>
               </Card>
@@ -208,7 +208,7 @@ export default function SuppliersScreen() {
                 <View style={styles.scorecardGrid}>
                   <View style={styles.scorecardBox}>
                     <Text style={[styles.scorecardNum, { color: Colors.brand.dark }]}>
-                      €{selectedSupplier.ytdSpend.toLocaleString()}
+                      {formatCurrency(selectedSupplier.ytdSpend, undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                     </Text>
                     <Text style={styles.scorecardLabel}>YTD Spend</Text>
                   </View>

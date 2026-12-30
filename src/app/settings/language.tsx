@@ -124,7 +124,7 @@ export default function LanguageScreen() {
 
           <View style={styles.previewRow}>
             <Text style={styles.previewLabel}>{t('common.price')}:</Text>
-            <Text style={styles.previewVal}>{formatCurrency(12450.75, 'EUR')}</Text>
+            <Text style={styles.previewVal}>{formatCurrency(12450.75)}</Text>
           </View>
 
           <View style={styles.previewRow}>

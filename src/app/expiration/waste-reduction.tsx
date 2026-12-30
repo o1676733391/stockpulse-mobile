@@ -30,7 +30,7 @@ function daysLabel(days: number) {
 export default function WasteReductionScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { t } = useI18n();
+  const { t, formatCurrency } = useI18n();
   const { suggestionId } = useLocalSearchParams<{ suggestionId?: string }>();
 
   const highlightId = suggestionId !== undefined ? parseInt(suggestionId, 10) : undefined;
@@ -372,7 +372,7 @@ export default function WasteReductionScreen() {
                   <View style={styles.costBanner}>
                     <Text style={styles.costBannerLabel}>Est. Cost Per Portion</Text>
                     <Text style={styles.costBannerValue}>
-                      €{selectedRecipe.costPerPortion.toFixed(2)}
+                      {formatCurrency(selectedRecipe.costPerPortion)}
                     </Text>
                   </View>
                 )}
@@ -390,10 +390,10 @@ export default function WasteReductionScreen() {
                         </View>
                         <View style={styles.ingredientCost}>
                           <Text style={styles.ingredientCostValue}>
-                            €{Number(ing.lineCost || 0).toFixed(2)}
+                            {formatCurrency(Number(ing.lineCost || 0))}
                           </Text>
                           <Text style={styles.ingredientUnitCost}>
-                            €{Number(ing.costPerUnit || 0).toFixed(2)}/{ing.unit}
+                            {formatCurrency(Number(ing.costPerUnit || 0))}/{ing.unit}
                           </Text>
                         </View>
                       </View>

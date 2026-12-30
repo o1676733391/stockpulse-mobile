@@ -1,4 +1,5 @@
 import { ROLES } from '@/constants/rbac';
+import { i18n } from '@/i18n/manager';
 import { registerUnauthorizedCallback, setActiveStoreId, setAuthToken } from '@/services/apiClient';
 import {
   AuthUser,
@@ -7,7 +8,9 @@ import {
   RegisterResult,
   authService,
 } from '@/services/authService';
+import { settingsService } from '@/services/settingsService';
 import { supabase } from '@/services/supabaseClient';
+import { vatSettingsService } from '@/services/vatSettingsService';
 import { Permission, UserRole } from '@/types/rbac';
 import React, {
   createContext,
@@ -82,6 +85,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       !storeId.startsWith('store-mock-')
     ) {
       setActiveStoreId(storeId);
+      // Sync active store currency & VAT defaults asynchronously
+      void settingsService
+        .getStoreSettings()
+        .then((storeCfg) => {
+          if (storeCfg?.currency) {
+            void vatSettingsService.load(storeCfg.currency);
+          }
+        })
+        .catch(() => {});
     }
   }, []);
 
@@ -246,6 +258,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const registerRestaurant = useCallback(
     async (payload: any): Promise<RegisterResult> => {
+      if (payload?.currency) {
+        i18n.setCurrency(payload.currency, true);
+      }
       const result = await authService.registerRestaurant(payload);
 
       if (result.emailNeedsVerification) {

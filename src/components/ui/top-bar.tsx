@@ -63,13 +63,12 @@ export function TopBar({
               <Text
                 style={styles.iosTitle}
                 numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
+                ellipsizeMode="tail"
               >
                 {title}
               </Text>
               {subtitle && (
-                <Text style={styles.iosSubtitle} numberOfLines={1}>
+                <Text style={styles.iosSubtitle} numberOfLines={1} ellipsizeMode="tail">
                   {subtitle}
                 </Text>
               )}
@@ -169,8 +168,8 @@ const styles = StyleSheet.create({
   },
   iosCenterSlot: {
     position: 'absolute',
-    left: 80,
-    right: 80,
+    left: 96,
+    right: 96,
     top: 0,
     bottom: 0,
     alignItems: 'center',

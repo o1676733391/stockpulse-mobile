@@ -191,7 +191,7 @@ export default function LossLogsScreen() {
       Alert.alert(
         'Cancellation Recorded',
         wasPrepped
-          ? `Dish voided. Logged as kitchen waste loss (€${created.wastedCost.toFixed(2)}).`
+          ? `Dish voided. Logged as kitchen waste loss (${formatCurrency(created.wastedCost)}).`
           : 'Dish voided before preparation. Ingredients saved!'
       );
     } catch {
@@ -521,7 +521,7 @@ export default function LossLogsScreen() {
                         { color: canc.wasPrepped ? Colors.critical.main : Colors.brand.primary },
                       ]}
                     >
-                      {canc.wasPrepped ? `-${formatCurrency(canc.wastedCost)}` : '€0.00 (Saved)'}
+                      {canc.wasPrepped ? `-${formatCurrency(canc.wastedCost)}` : `${formatCurrency(0)} (Saved)`}
                     </Text>
                   </View>
 

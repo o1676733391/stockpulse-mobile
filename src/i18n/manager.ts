@@ -9,7 +9,10 @@ import {
   formatRelativeTime,
   formatTimestampRelative,
   formatTime,
+  getCurrencySymbol,
   getIntlLocale,
+  resolveSupportedCurrency,
+  SupportedCurrency,
 } from './formatters';
 import {
   DEFAULT_LANGUAGE,
@@ -36,8 +39,10 @@ const CATALOGS: Record<SupportedLanguage, any> = {
 };
 
 const LANGUAGE_STORAGE_KEY = 'stockpulse_app_language_v1';
+const CURRENCY_STORAGE_KEY = 'stockpulse_app_currency_v1';
 
 type LanguageChangeListener = (lang: SupportedLanguage) => void;
+type CurrencyChangeListener = (currency: SupportedCurrency) => void;
 
 export function resolveSupportedLanguage(input?: string | null): SupportedLanguage | null {
   if (!input) return null;
@@ -59,9 +64,12 @@ export function resolveSupportedLanguage(input?: string | null): SupportedLangua
 
 class I18nManager {
   private currentLanguage: SupportedLanguage = DEFAULT_LANGUAGE;
+  private currentCurrency: SupportedCurrency = 'CHF';
   private listeners: Set<LanguageChangeListener> = new Set();
+  private currencyListeners: Set<CurrencyChangeListener> = new Set();
   private pluralRulesCache: Map<string, Intl.PluralRules> = new Map();
   private hasExplicitUserSelection = false;
+  private hasExplicitCurrencySelection = false;
   private initPromise: Promise<SupportedLanguage> | null = null;
 
   constructor() {
@@ -83,8 +91,16 @@ class I18nManager {
             this.currentLanguage = resolved;
             this.hasExplicitUserSelection = true;
           }
+          const savedCurr = resolveSupportedCurrency(localStorage.getItem(CURRENCY_STORAGE_KEY));
+          if (savedCurr) {
+            this.currentCurrency = savedCurr;
+            this.hasExplicitCurrencySelection = true;
+          }
         } else {
-          const saved = await SecureStore.getItemAsync(LANGUAGE_STORAGE_KEY);
+          const [saved, savedCurrRaw] = await Promise.all([
+            SecureStore.getItemAsync(LANGUAGE_STORAGE_KEY),
+            SecureStore.getItemAsync(CURRENCY_STORAGE_KEY),
+          ]);
           const resolved = resolveSupportedLanguage(saved);
           if (resolved) {
             this.hasExplicitUserSelection = true;
@@ -93,9 +109,17 @@ class I18nManager {
               this.notifyListeners();
             }
           }
+          const savedCurr = resolveSupportedCurrency(savedCurrRaw);
+          if (savedCurr) {
+            this.hasExplicitCurrencySelection = true;
+            if (this.currentCurrency !== savedCurr) {
+              this.currentCurrency = savedCurr;
+              this.notifyCurrencyListeners();
+            }
+          }
         }
       } catch (err) {
-        console.warn('[I18nManager] Failed to load saved language:', err);
+        console.warn('[I18nManager] Failed to load saved language/currency:', err);
       }
       return this.currentLanguage;
     })();
@@ -123,6 +147,62 @@ class I18nManager {
 
   public getLanguage(): SupportedLanguage {
     return this.currentLanguage;
+  }
+
+  public getCurrency(): SupportedCurrency {
+    return this.currentCurrency;
+  }
+
+  public getCurrencySymbol(currency?: string): string {
+    return getCurrencySymbol(currency || this.currentCurrency);
+  }
+
+  public hasUserSelectedCurrency(): boolean {
+    return this.hasExplicitCurrencySelection;
+  }
+
+  private persistCurrency(currency: SupportedCurrency): void {
+    try {
+      if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+        localStorage.setItem(CURRENCY_STORAGE_KEY, currency);
+      } else {
+        void SecureStore.setItemAsync(CURRENCY_STORAGE_KEY, currency).catch((err) => {
+          console.warn('[I18nManager] SecureStore currency write error:', err);
+        });
+      }
+    } catch (err) {
+      console.warn('[I18nManager] Currency storage write error:', err);
+    }
+  }
+
+  public setCurrency(currency: string, persist: boolean = true): void {
+    const resolved = resolveSupportedCurrency(currency);
+    if (!resolved) return;
+    if (persist) {
+      this.hasExplicitCurrencySelection = true;
+      this.persistCurrency(resolved);
+    }
+    if (this.currentCurrency !== resolved) {
+      this.currentCurrency = resolved;
+      this.notifyCurrencyListeners();
+    }
+  }
+
+  public subscribeCurrency(listener: CurrencyChangeListener): () => void {
+    this.currencyListeners.add(listener);
+    return () => {
+      this.currencyListeners.delete(listener);
+    };
+  }
+
+  private notifyCurrencyListeners(): void {
+    this.currencyListeners.forEach((listener) => {
+      try {
+        listener(this.currentCurrency);
+      } catch (err) {
+        console.error('[i18n] Error in currency change listener:', err);
+      }
+    });
   }
 
   public hasUserSelectedLanguage(): boolean {
@@ -276,8 +356,8 @@ class I18nManager {
     return formatNumber(value, this.currentLanguage, options);
   }
 
-  public formatCurrency(value: number, currency: string = 'EUR', options?: Intl.NumberFormatOptions): string {
-    return formatCurrency(value, currency, this.currentLanguage, options);
+  public formatCurrency(value: number, currency?: string, options?: Intl.NumberFormatOptions): string {
+    return formatCurrency(value, currency || this.currentCurrency, this.currentLanguage, options);
   }
 
   public formatPercent(value: number, decimals: number = 1): string {

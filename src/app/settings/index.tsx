@@ -5,14 +5,16 @@ import { TopBar } from '@/components/ui/top-bar';
 import { ROLES } from '@/constants/rbac';
 import { Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
+import { SUPPORTED_CURRENCIES, SupportedCurrency, getCurrencySymbol } from '@/i18n/formatters';
 import { useI18n } from '@/i18n/I18nContext';
 import { settingsService } from '@/services/settingsService';
 import { StoreSettings } from '@/types/settings';
 import { UserRole } from '@/types/rbac';
-import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import {
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,7 +27,8 @@ interface SettingsItem {
   icon: string;
   label: string;
   val?: string;
-  route: string;
+  route?: string;
+  onPress?: () => void;
   iconBg: string;
   iconColor: string;
 }
@@ -39,9 +42,11 @@ export default function SettingsHubScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, role, logout } = useAuth();
-  const { t, metadata } = useI18n();
+  const { t, metadata, language, currency, setCurrency } = useI18n();
+  const isDe = language === 'de';
 
   const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
+  const [showCurrencyModal, setShowCurrencyModal] = useState(false);
 
   const loadSettingsData = useCallback(async () => {
     try {
@@ -52,9 +57,24 @@ export default function SettingsHubScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    loadSettingsData();
-  }, [loadSettingsData]);
+  useFocusEffect(
+    useCallback(() => {
+      loadSettingsData();
+    }, [loadSettingsData])
+  );
+
+  const handleSelectCurrency = async (code: SupportedCurrency) => {
+    setCurrency(code);
+    setStoreSettings((prev) =>
+      prev ? { ...prev, currency: code, currencySymbol: getCurrencySymbol(code) } : prev
+    );
+    setShowCurrencyModal(false);
+    try {
+      await settingsService.updateStoreSettings({ currency: code });
+    } catch {
+      // Already persisted locally via i18n/SecureStore
+    }
+  };
 
   const getRoleVariant = (userRole?: string) => {
     switch (userRole?.toLowerCase()) {
@@ -135,6 +155,14 @@ export default function SettingsHubScreen() {
           route: '/settings/language',
           iconBg: '#dcfce7',
           iconColor: '#15803d',
+        },
+        {
+          icon: 'Coins',
+          label: isDe ? 'Währung' : 'Currency',
+          val: `${currency}${getCurrencySymbol(currency) !== currency ? ` (${getCurrencySymbol(currency)})` : ''}`,
+          onPress: () => setShowCurrencyModal(true),
+          iconBg: '#fef3c7',
+          iconColor: '#b45309',
         },
       ],
     },
@@ -230,7 +258,13 @@ export default function SettingsHubScreen() {
                 return (
                   <Pressable
                     key={item.label}
-                    onPress={() => router.push(item.route as any)}
+                    onPress={() => {
+                      if (item.onPress) {
+                        item.onPress();
+                      } else if (item.route) {
+                        router.push(item.route as any);
+                      }
+                    }}
                     style={({ pressed }) => [
                       styles.itemRow,
                       !isLast && styles.itemRowBorder,
@@ -279,6 +313,64 @@ export default function SettingsHubScreen() {
           {t('common.appName')} v2.4.1 (Build 2026.03.11-rc1) · {displayStore}
         </Text>
       </ScrollView>
+
+      {/* ── Quick Currency Selector Modal ── */}
+      <Modal
+        visible={showCurrencyModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowCurrencyModal(false)}
+      >
+        <Pressable
+          style={styles.modalOverlay}
+          onPress={() => setShowCurrencyModal(false)}
+        >
+          <Pressable
+            style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, Spacing.lg) }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.modalGrabber} />
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>
+                {isDe ? 'Währung auswählen' : 'Select Currency'}
+              </Text>
+              <Pressable onPress={() => setShowCurrencyModal(false)} hitSlop={8}>
+                <VectorIcon name="X" size={18} color={Colors.neutral.textTertiary} />
+              </Pressable>
+            </View>
+            <View style={styles.currencyOptionsList}>
+              {SUPPORTED_CURRENCIES.map((opt) => {
+                const active = opt.code === currency;
+                return (
+                  <Pressable
+                    key={opt.code}
+                    onPress={() => handleSelectCurrency(opt.code)}
+                    style={({ pressed }) => [
+                      styles.currencyOptionRow,
+                      active && styles.currencyOptionRowActive,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <View style={styles.currencyOptionLeft}>
+                      <Text style={[styles.currencyOptionCode, active && { color: Colors.brand.dark }]}>
+                        {opt.code}
+                      </Text>
+                      <Text style={styles.currencyOptionLabel}>
+                        {isDe ? opt.labelDe : opt.label}
+                      </Text>
+                    </View>
+                    {active ? (
+                      <VectorIcon name="Check" size={18} color={Colors.brand.primary} strokeWidth={2.5} />
+                    ) : (
+                      <VectorIcon name="ChevronRight" size={16} color={Colors.neutral.textTertiary} />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -415,5 +507,63 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.75,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: Colors.neutral.card,
+    borderTopLeftRadius: Radius.xxl,
+    borderTopRightRadius: Radius.xxl,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm,
+    gap: Spacing.md,
+  },
+  modalGrabber: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.neutral.borderLight,
+    alignSelf: 'center',
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  modalTitle: {
+    ...Typography.cardTitle,
+    fontSize: 16,
+  },
+  currencyOptionsList: {
+    gap: Spacing.xs,
+  },
+  currencyOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: Spacing.md,
+    borderRadius: Radius.xl,
+    backgroundColor: Colors.neutral.surface,
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+  },
+  currencyOptionRowActive: {
+    backgroundColor: Colors.brand.subtle,
+    borderColor: Colors.brand.primary,
+  },
+  currencyOptionLeft: {
+    gap: 2,
+  },
+  currencyOptionCode: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.neutral.textPrimary,
+  },
+  currencyOptionLabel: {
+    fontSize: 12,
+    color: Colors.neutral.textSecondary,
   },
 });

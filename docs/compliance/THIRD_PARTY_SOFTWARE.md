@@ -39,7 +39,10 @@
 | **@supabase/supabase-js** | `^2.112.4` | Supabase Auth & DB client | npm / github.com/supabase/supabase-js | **MIT** | Verified | Verified | Preserve Supabase copyright notice |
 | **expo-secure-store** | `~57.0.1` | Native hardware keychain/keystore encryption | npm / github.com/expo/expo | **MIT** | Verified | Verified | Preserve Expo copyright notice |
 | **expo-camera** | `~57.0.0` | Native camera viewfinder & capture | npm / github.com/expo/expo | **MIT** | Verified | Verified | Preserve Expo copyright notice |
-| **expo-image-picker** | `~57.0.0` | Native photo library picker | npm / github.com/expo/expo | **MIT** | Verified | Verified | Preserve Expo copyright notice |
+| **expo-image-picker** | `~57.0.22` | Native photo library picker | npm / github.com/expo/expo | **MIT** | Verified | Verified | Preserve Expo copyright notice |
+| **expo-document-picker** | `~57.0.3` | Native PDF/CSV/Excel file picker | npm / github.com/expo/expo | **MIT** | Verified | Verified | Preserve Expo copyright notice |
+| **expo-file-system** | `~57.0.2` | Native file byte reading for document import | npm / github.com/expo/expo | **MIT** | Verified | Verified | Preserve Expo copyright notice |
+| **fflate** | `^0.8.4` | Pure-JS ZIP/zlib decompression for PDF/XLSX parsing | npm / github.com/101arrowz/fflate | **MIT** | Verified | Verified | Preserve fflate MIT notice |
 | **typescript** (dev) | `~6.0.3` | Type system compiler | npm / github.com/microsoft/TypeScript | **Apache-2.0** | Verified | Verified | Dev dependency (not bundled) |
 | **@types/react** (dev) | `~19.2.2` | React type declarations | npm / github.com/DefinitelyTyped/DefinitelyTyped | **MIT** | Verified | Verified | Dev dependency (not bundled) |
 

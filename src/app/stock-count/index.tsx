@@ -22,7 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 export default function StockCountScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { t } = useI18n();
+  const { t, formatCurrency } = useI18n();
 
   const [schedules, setSchedules] = useState<CountSchedule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -181,7 +181,7 @@ export default function StockCountScreen() {
               <Text style={styles.lastCompletedSub}>
                 Daily Count · 08 Mar 2026 · 68 items
               </Text>
-              <Text style={styles.lastCompletedVariance}>Variance −€142.80</Text>
+              <Text style={styles.lastCompletedVariance}>Variance −{formatCurrency(142.8)}</Text>
             </View>
 
             <Pressable

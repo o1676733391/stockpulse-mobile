@@ -78,7 +78,18 @@ export function KpiCard({
         )}
       </View>
 
-      <Text style={[styles.value, { color: accentColor }]}>{value}</Text>
+      <Text
+        style={[
+          styles.value,
+          value.length > 9 && { fontSize: 19, lineHeight: 24 },
+          { color: accentColor },
+        ]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.65}
+      >
+        {value}
+      </Text>
 
       <View style={styles.footer}>
         {sub && (
