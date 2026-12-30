@@ -6,12 +6,114 @@ import { AuthProvider } from '@/context/AuthContext';
 import { OfflineProvider } from '@/context/OfflineContext';
 import { I18nProvider } from '@/i18n/I18nContext';
 import { i18n } from '@/i18n/manager';
-import { Stack } from 'expo-router';
+import { Stack, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
-import { LogBox } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <View style={errorStyles.container}>
+      <Text style={errorStyles.title}>Something went wrong</Text>
+      <Text style={errorStyles.subtitle}>
+        An unexpected error occurred. Tap below to reload the screen.
+      </Text>
+      <ScrollView style={errorStyles.errorBox} contentContainerStyle={errorStyles.errorBoxContent}>
+        <Text style={errorStyles.errorText} selectable>
+          {error?.name ? `${error.name}: ` : ''}
+          {error?.message || 'Unknown error'}
+        </Text>
+      </ScrollView>
+      <Pressable onPress={retry} style={errorStyles.retryBtn}>
+        <Text style={errorStyles.retryBtnText}>Reload</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error('[AppErrorBoundary] Caught render error:', error);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <ErrorBoundary
+          error={this.state.error}
+          retry={async () => {
+            this.setState({ error: null });
+          }}
+        />
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const errorStyles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.neutral.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  title: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.neutral.textPrimary,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  subtitle: {
+    fontSize: 14,
+    color: Colors.neutral.textSecondary,
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  errorBox: {
+    maxHeight: 160,
+    width: '100%',
+    backgroundColor: Colors.neutral.card,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+    marginBottom: 20,
+  },
+  errorBoxContent: {
+    padding: 12,
+  },
+  errorText: {
+    fontSize: 12,
+    color: Colors.critical.main,
+  },
+  retryBtn: {
+    backgroundColor: Colors.brand.primary,
+    paddingHorizontal: 28,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 15,
+  },
+});
 
 export default function RootLayout() {
   useEffect(() => {
@@ -33,10 +135,11 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <I18nProvider>
-        <AuthProvider>
-          <OfflineProvider>
-            <MobilePreviewContainer>
+      <AppErrorBoundary>
+        <I18nProvider>
+          <AuthProvider>
+            <OfflineProvider>
+              <MobilePreviewContainer>
               <StatusBar style="dark" />
               <OfflineBanner />
               <ConflictResolutionModal />
@@ -374,10 +477,11 @@ export default function RootLayout() {
                 }}
               />
             </Stack>
-          </MobilePreviewContainer>
-        </OfflineProvider>
-      </AuthProvider>
-      </I18nProvider>
+              </MobilePreviewContainer>
+            </OfflineProvider>
+          </AuthProvider>
+        </I18nProvider>
+      </AppErrorBoundary>
     </SafeAreaProvider>
   );
 }

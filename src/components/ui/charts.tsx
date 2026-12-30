@@ -23,7 +23,25 @@ export function DonutChart({
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
 
-  let accumulatedAngle = 0;
+  const renderedSegments = segments.reduce<
+    Array<{
+      color: string;
+      strokeDasharray: string;
+      strokeDashoffset: number;
+    }>
+  >((acc, seg) => {
+    const prevOffset =
+      acc.length > 0
+        ? -acc[acc.length - 1].strokeDashoffset +
+          ((segments[acc.length - 1].value || 0) / total) * circumference
+        : 0;
+    acc.push({
+      color: seg.color,
+      strokeDasharray: `${(seg.value / total) * circumference * 0.96} ${circumference}`,
+      strokeDashoffset: -prevOffset,
+    });
+    return acc;
+  }, []);
 
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
@@ -41,26 +59,20 @@ export function DonutChart({
           strokeWidth={strokeWidth}
           fill="none"
         />
-        {segments.map((seg, i) => {
-          const strokeDasharray = `${(seg.value / total) * circumference * 0.96} ${circumference}`;
-          const strokeDashoffset = -accumulatedAngle;
-          accumulatedAngle += (seg.value / total) * circumference;
-
-          return (
-            <Circle
-              key={i}
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              stroke={seg.color}
-              strokeWidth={strokeWidth}
-              strokeDasharray={strokeDasharray}
-              strokeDashoffset={strokeDashoffset}
-              strokeLinecap="round"
-              fill="none"
-            />
-          );
-        })}
+        {renderedSegments.map((seg, i) => (
+          <Circle
+            key={i}
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            stroke={seg.color}
+            strokeWidth={strokeWidth}
+            strokeDasharray={seg.strokeDasharray}
+            strokeDashoffset={seg.strokeDashoffset}
+            strokeLinecap="round"
+            fill="none"
+          />
+        ))}
       </Svg>
 
       {(centerNumber != null || centerLabel != null) && (

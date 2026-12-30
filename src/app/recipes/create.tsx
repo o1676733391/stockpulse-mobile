@@ -913,10 +913,15 @@ export default function CreateRecipeScreen() {
               {/* Quick Add Raw Material Button in Picker (closes picker first so iOS presents modal cleanly) */}
               <Pressable
                 onPress={() => {
-                  setPendingNewMaterialRowId(pickerTargetRowId);
+                  const rowId = pickerTargetRowId;
+                  setPendingNewMaterialRowId(rowId);
                   setPickerRowWasNew(false);
                   setPickerTargetRowId(null);
-                  setShowAddRawMaterialModal(true);
+                  if (Platform.OS === 'ios') {
+                    setTimeout(() => setShowAddRawMaterialModal(true), 320);
+                  } else {
+                    setShowAddRawMaterialModal(true);
+                  }
                 }}
                 style={styles.pickerAddNewBtn}
               >

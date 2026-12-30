@@ -19,12 +19,14 @@ export function MobilePreviewContainer({ children }: MobilePreviewContainerProps
   if (Platform.OS !== 'web') {
     return <>{children}</>;
   }
+  return <WebMobilePreviewContainer>{children}</WebMobilePreviewContainer>;
+}
 
+function WebMobilePreviewContainer({ children }: MobilePreviewContainerProps) {
   const { width, height } = useWindowDimensions();
-  const isWideWeb = Platform.OS === 'web' && width > 560;
+  const isWideWeb = width > 560;
 
   const [deviceMode, setDeviceMode] = useState<'phone' | 'max' | 'full'>('full');
-  const [showHelper, setShowHelper] = useState(true);
 
   // If on actual mobile browser or user toggled full width
   if (!isWideWeb || deviceMode === 'full') {

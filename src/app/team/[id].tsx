@@ -31,6 +31,7 @@ export default function TeamMemberDetailScreen() {
 
   const [member, setMember] = useState<AuthUser | null>(null);
   const [showRoleModal, setShowRoleModal] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
 
   useEffect(() => {
     if (id) {
@@ -50,8 +51,6 @@ export default function TeamMemberDetailScreen() {
   }
 
   const roleDef = ROLES[member.role] ?? ROLES.staff;
-
-  const [isMutating, setIsMutating] = useState(false);
 
   const handleRoleChange = async (newRole: UserRole) => {
     if (isMutating) return;

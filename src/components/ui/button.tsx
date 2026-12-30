@@ -1,3 +1,4 @@
+import { VectorIcon } from '@/components/ui/icons';
 import { Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import React from 'react';
 import {
@@ -50,6 +51,23 @@ export function Button({
   const isInteractive = !disabled && !loading;
   const displayLabel = label || title || (typeof children === 'string' ? children : '');
   const prefixIcon = leftIcon || icon;
+  const iconSize = size === 'sm' ? 14 : 16;
+  const iconColor =
+    variant === 'outline'
+      ? Colors.neutral.textPrimary
+      : variant === 'secondary'
+      ? Colors.brand.dark
+      : variant === 'ghost'
+      ? Colors.brand.primary
+      : '#FFFFFF';
+
+  const renderIconNode = (node: React.ReactNode) => {
+    if (!node) return null;
+    if (typeof node === 'string') {
+      return <VectorIcon name={node as any} size={iconSize} color={iconColor} />;
+    }
+    return node;
+  };
 
   return (
     <Pressable
@@ -71,7 +89,7 @@ export function Button({
         />
       ) : (
         <View style={styles.contentRow}>
-          {prefixIcon && <View style={styles.leftIcon}>{prefixIcon}</View>}
+          {prefixIcon ? <View style={styles.leftIcon}>{renderIconNode(prefixIcon)}</View> : null}
           {displayLabel ? (
             <Text
               style={[
@@ -87,7 +105,7 @@ export function Button({
           ) : (
             children
           )}
-          {rightIcon && <View style={styles.rightIcon}>{rightIcon}</View>}
+          {rightIcon ? <View style={styles.rightIcon}>{renderIconNode(rightIcon)}</View> : null}
         </View>
       )}
     </Pressable>

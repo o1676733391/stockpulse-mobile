@@ -64,6 +64,7 @@ export function KpiCard({
 }: KpiCardProps) {
   const accentColor = KPI_COLOR[variant] ?? Colors.neutral.textPrimary;
   const iconBg = KPI_BG[variant] ?? Colors.neutral.surface;
+  const displayValue = String(value ?? '--');
 
   return (
     <Card onPress={onPress} style={styles.card}>
@@ -81,14 +82,14 @@ export function KpiCard({
       <Text
         style={[
           styles.value,
-          value.length > 9 && { fontSize: 19, lineHeight: 24 },
+          displayValue.length > 9 && { fontSize: 19, lineHeight: 24 },
           { color: accentColor },
         ]}
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.65}
       >
-        {value}
+        {displayValue}
       </Text>
 
       <View style={styles.footer}>

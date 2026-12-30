@@ -819,10 +819,15 @@ export default function EditRecipeScreen() {
 
               <Pressable
                 onPress={() => {
-                  setPendingNewMaterialRowId(pickerTargetRowId);
+                  const rowId = pickerTargetRowId;
+                  setPendingNewMaterialRowId(rowId);
                   setPickerRowWasNew(false);
                   setPickerTargetRowId(null);
-                  setShowAddRawMaterialModal(true);
+                  if (Platform.OS === 'ios') {
+                    setTimeout(() => setShowAddRawMaterialModal(true), 320);
+                  } else {
+                    setShowAddRawMaterialModal(true);
+                  }
                 }}
                 style={styles.pickerAddNewBtn}
               >

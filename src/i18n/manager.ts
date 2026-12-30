@@ -74,7 +74,10 @@ class I18nManager {
 
   constructor() {
     this.currentLanguage = detectDeviceLanguage();
-    void this.init();
+    // Defer native SecureStore read past initial JS module evaluation to avoid cold-boot races on iOS
+    Promise.resolve().then(() => {
+      void this.init();
+    });
   }
 
   public async init(): Promise<SupportedLanguage> {

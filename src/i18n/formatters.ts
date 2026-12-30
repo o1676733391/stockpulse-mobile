@@ -20,9 +20,13 @@ export function formatNumber(
   language: SupportedLanguage = 'en',
   options?: Intl.NumberFormatOptions
 ): string {
-  if (isNaN(value)) return '0';
+  if (!Number.isFinite(value)) return '0';
   const locale = getIntlLocale(language);
-  return new Intl.NumberFormat(locale, options).format(value);
+  try {
+    return new Intl.NumberFormat(locale, options).format(value);
+  } catch {
+    return String(value);
+  }
 }
 
 export type SupportedCurrency = 'CHF' | 'EUR' | 'USD' | 'GBP';
@@ -106,13 +110,17 @@ export function formatPercent(
   language: SupportedLanguage = 'en',
   decimals: number = 1
 ): string {
-  if (isNaN(value)) return '0%';
+  if (!Number.isFinite(value)) return '0%';
   const locale = getIntlLocale(language);
-  return new Intl.NumberFormat(locale, {
-    style: 'percent',
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(value / 100);
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: 'percent',
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }).format(value / 100);
+  } catch {
+    return `${value.toFixed(decimals)}%`;
+  }
 }
 
 /**
@@ -130,7 +138,11 @@ export function formatDate(
   const d = typeof date === 'string' || typeof date === 'number' ? new Date(date) : date;
   if (isNaN(d.getTime())) return '';
   const locale = getIntlLocale(language);
-  return new Intl.DateTimeFormat(locale, options).format(d);
+  try {
+    return new Intl.DateTimeFormat(locale, options).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
 }
 
 /**
@@ -147,7 +159,11 @@ export function formatTime(
   const d = typeof date === 'string' || typeof date === 'number' ? new Date(date) : date;
   if (isNaN(d.getTime())) return '';
   const locale = getIntlLocale(language);
-  return new Intl.DateTimeFormat(locale, options).format(d);
+  try {
+    return new Intl.DateTimeFormat(locale, options).format(d);
+  } catch {
+    return d.toISOString().slice(11, 16);
+  }
 }
 
 /**
