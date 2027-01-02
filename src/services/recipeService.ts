@@ -4,6 +4,7 @@ import {
   convertUnitQuantity,
   normalizeRecipeIngredientForBackend,
 } from '@/utils/unitConversion';
+import { computeIngredientLineCostBreakdown } from './calculationService';
 import { apiClient, logDebugFallback } from './apiClient';
 import { inventoryService } from './inventoryService';
 
@@ -42,6 +43,7 @@ export interface Recipe {
   posItemName: string;
   isActive: boolean;
   costPerPortion: number;
+  totalFoodCost?: number;
   ingredients: RecipeIngredient[];
   createdAt: string;
   updatedAt: string;
@@ -324,9 +326,14 @@ class RecipeService {
       const invUnit = invItem?.unit || ing.inventoryUnit || ing.unit;
       const unitCost = Number(ing.costPerUnit || invItem?.costPerUnit || 0);
       const convertedQty = convertUnitQuantity(displayQty, displayUnit, invUnit);
-      const totalLossFactor = 1 + (wastePct + cookingLossPct) / 100;
-      const lineCost = Math.round(convertedQty * totalLossFactor * unitCost * 100) / 100;
-      totalCost += lineCost;
+      const breakdown = computeIngredientLineCostBreakdown(
+        convertedQty,
+        unitCost,
+        wastePct,
+        cookingLossPct
+      );
+      const lineCost = Math.round(breakdown.totalLineCost * 100) / 100;
+      totalCost += breakdown.totalLineCost;
 
       return {
         ...ing,
@@ -347,12 +354,14 @@ class RecipeService {
     });
 
     const yieldNum = Math.max(1, Number(recipe.portionYield || 1));
-    const costPerPortion = Math.round((totalCost / yieldNum) * 100) / 100;
+    const exactCostPerPortion = totalCost / yieldNum;
+    const roundedTotalFoodCost = Math.round(totalCost * 100) / 100;
 
     return {
       ...recipe,
       ingredients: enrichedIngredients,
-      costPerPortion: enrichedIngredients.length > 0 ? costPerPortion : Number(recipe.costPerPortion || 0),
+      totalFoodCost: enrichedIngredients.length > 0 ? roundedTotalFoodCost : Number(recipe.costPerPortion || 0) * yieldNum,
+      costPerPortion: enrichedIngredients.length > 0 ? exactCostPerPortion : Number(recipe.costPerPortion || 0),
     };
   }
 

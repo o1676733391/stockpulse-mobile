@@ -4,6 +4,7 @@ import { VectorIcon } from '@/components/ui/icons';
 import { TopBar } from '@/components/ui/top-bar';
 import { Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useI18n } from '@/i18n/I18nContext';
+import { recipeGroupService } from '@/services/recipeGroupService';
 import { Recipe, recipeService } from '@/services/recipeService';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
@@ -159,11 +160,25 @@ export default function RecipeDetailScreen() {
     );
   }
 
+  const totalRecipeFoodCost =
+    recipe.totalFoodCost !== undefined
+      ? recipe.totalFoodCost
+      : recipe.ingredients.reduce((sum, i) => sum + (Number(i.lineCost) || 0), 0) ||
+        (recipe.costPerPortion || 0) * (recipe.portionYield || 1);
+  const perPortionFoodCost =
+    recipe.costPerPortion ||
+    totalRecipeFoodCost / Math.max(1, Number(recipe.portionYield || 1));
+  const groupPath = recipe.category
+    ? recipeGroupService.getGroupPath(recipe.category, language)
+    : isDe
+    ? 'Rezept'
+    : 'Recipe';
+
   return (
     <View style={[styles.screen, { backgroundColor: Colors.neutral.surface }]}>
       <TopBar
         title={recipe.name}
-        subtitle={`${recipe.category || 'Recipe'} · #${recipe.code || 'BOM'}`}
+        subtitle={`${groupPath}${recipe.code ? ` · #${recipe.code}` : ''}`}
         showBack
         right={
           <Pressable
@@ -310,6 +325,56 @@ export default function RecipeDetailScreen() {
               </View>
             );
           })}
+
+          {/* ── Total Food Cost Summary Directly Below Ingredients ── */}
+          <View style={styles.foodCostTotalBox}>
+            <View style={styles.foodCostTotalRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.foodCostTotalTitle}>
+                  {isDe ? 'Gesamter Wareneinsatz (Food Cost)' : 'Total Food Cost'}
+                </Text>
+                <Text style={styles.foodCostTotalDesc}>
+                  {isDe
+                    ? `Für „${recipe.name}“ fällt ein Wareneinsatz von ${formatCurrency(perPortionFoodCost)} pro Portion an.`
+                    : `This dish ("${recipe.name}") incurs a food cost of ${formatCurrency(perPortionFoodCost)} per portion.`}
+                </Text>
+              </View>
+              <View style={styles.foodCostTotalValueCol}>
+                <Text style={styles.foodCostTotalValue}>
+                  {formatCurrency(perPortionFoodCost)}
+                </Text>
+                <Text style={styles.foodCostTotalUnit}>
+                  {isDe ? 'pro Portion' : 'per portion'}
+                </Text>
+              </View>
+            </View>
+
+            {(recipe.portionYield || 1) > 1 && (
+              <View style={styles.foodCostBatchRow}>
+                <Text style={styles.foodCostBatchLabel}>
+                  {isDe
+                    ? `Gesamtkosten für ${recipe.portionYield} Portionen:`
+                    : `Total recipe food cost (${recipe.portionYield} portions):`}
+                </Text>
+                <Text style={styles.foodCostBatchValue}>
+                  {formatCurrency(totalRecipeFoodCost)}
+                </Text>
+              </View>
+            )}
+
+            <Pressable
+              onPress={() =>
+                router.push(`/recipes/cost-calculator?recipeId=${recipe.id}` as any)
+              }
+              style={({ pressed }) => [styles.openCalcBtn, pressed && styles.pressed]}
+            >
+              <VectorIcon name="Calculator" size={15} color={Colors.brand.dark} />
+              <Text style={styles.openCalcBtnText}>
+                {isDe ? 'In Kalkulation öffnen' : 'Open in Calculation'}
+              </Text>
+              <VectorIcon name="ChevronRight" size={15} color={Colors.brand.dark} />
+            </Pressable>
+          </View>
         </Card>
 
         {/* ── 4. How BOM Deductions Work Educational Box ── */}
@@ -657,6 +722,82 @@ const styles = StyleSheet.create({
     color: Colors.brand.dark,
     fontWeight: '600',
     marginTop: 2,
+  },
+  foodCostTotalBox: {
+    marginTop: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.brand.subtle,
+    borderWidth: 1.5,
+    borderColor: Colors.brand.primary,
+    gap: Spacing.sm,
+  },
+  foodCostTotalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  foodCostTotalTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: Colors.brand.dark,
+  },
+  foodCostTotalDesc: {
+    fontSize: 12,
+    color: Colors.neutral.textSecondary,
+    marginTop: 3,
+    lineHeight: 17,
+  },
+  foodCostTotalValueCol: {
+    alignItems: 'flex-end',
+  },
+  foodCostTotalValue: {
+    ...Typography.monoValue,
+    fontSize: 20,
+    fontWeight: '800',
+    color: Colors.brand.dark,
+  },
+  foodCostTotalUnit: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: Colors.brand.primary,
+  },
+  foodCostBatchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: Spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: Colors.brand.light,
+  },
+  foodCostBatchLabel: {
+    fontSize: 12,
+    color: Colors.neutral.textSecondary,
+    fontWeight: '600',
+  },
+  foodCostBatchValue: {
+    ...Typography.monoValue,
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.neutral.textPrimary,
+  },
+  openCalcBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: Colors.brand.primary,
+    borderRadius: Radius.md,
+    paddingVertical: 9,
+    paddingHorizontal: Spacing.md,
+  },
+  openCalcBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.brand.dark,
   },
   eduBox: {
     backgroundColor: '#eff6ff',

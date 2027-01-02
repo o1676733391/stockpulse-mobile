@@ -5,10 +5,10 @@ import { TopBar } from '@/components/ui/top-bar';
 import { Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useI18n } from '@/i18n/I18nContext';
 import { customUnitService } from '@/services/customUnitService';
+import { computeIngredientLineCostBreakdown } from '@/services/calculationService';
 import { inventoryService } from '@/services/inventoryService';
+import { RecipeGroup, recipeGroupService } from '@/services/recipeGroupService';
 import {
-  FOOD_CATEGORIES,
-  DRINK_CATEGORIES,
   Recipe,
   recipeService,
 } from '@/services/recipeService';
@@ -53,7 +53,8 @@ export default function EditRecipeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { t, formatCurrency, formatNumber } = useI18n();
+  const { t, language, formatCurrency, formatNumber } = useI18n();
+  const isDe = language === 'de';
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -72,6 +73,9 @@ export default function EditRecipeScreen() {
 
   // Pickers and modals
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+  const [customGroupInput, setCustomGroupInput] = useState('');
+  const [customGroupParentId, setCustomGroupParentId] = useState<string | null>(null);
+  const [recipeGroups, setRecipeGroups] = useState<RecipeGroup[]>([]);
   const [pickerTargetRowId, setPickerTargetRowId] = useState<string | null>(null);
   const [unitPickerRowId, setUnitPickerRowId] = useState<string | null>(null);
   const [availableUnits, setAvailableUnits] = useState<string[]>([...RECIPE_STANDARD_UNITS]);
@@ -151,6 +155,10 @@ export default function EditRecipeScreen() {
     );
   }, [inventoryItems, itemSearch]);
 
+  useEffect(() => {
+    recipeGroupService.getAllGroups().then(setRecipeGroups);
+  }, [showCategoryPicker]);
+
   const estimatedCostPerServing = useMemo(() => {
     const yieldNum = Math.max(1, parseFloat(portionYield.replace(',', '.')) || 1);
     const totalIngredientsCost = ingredients.reduce((sum, ing) => {
@@ -158,8 +166,13 @@ export default function EditRecipeScreen() {
       const waste = parseFloat(ing.wastePercentage.replace(',', '.')) || 0;
       const cookingLoss = parseFloat(ing.cookingLossPercentage.replace(',', '.')) || 0;
       const convertedQty = convertUnitQuantity(qty, ing.unit, ing.inventoryUnit || ing.unit);
-      const effectiveQty = convertedQty * (1 + (waste + cookingLoss) / 100);
-      return sum + effectiveQty * (ing.costPerUnit || 0);
+      const breakdown = computeIngredientLineCostBreakdown(
+        convertedQty,
+        ing.costPerUnit || 0,
+        waste,
+        cookingLoss
+      );
+      return sum + breakdown.totalLineCost;
     }, 0);
     return totalIngredientsCost / yieldNum;
   }, [ingredients, portionYield]);
@@ -714,7 +727,7 @@ export default function EditRecipeScreen() {
           </Pressable>
         </ScrollView>
 
-        {/* ── Category Picker Modal ── */}
+        {/* ── Category / Recipe Group Picker Modal ── */}
         <Modal
           visible={showCategoryPicker}
           transparent
@@ -725,66 +738,107 @@ export default function EditRecipeScreen() {
             style={styles.modalOverlay}
             onPress={() => setShowCategoryPicker(false)}
           >
-            <View style={styles.categoryPickerModal}>
-              <Text style={styles.categoryPickerTitle}>{t('recipes.category')}</Text>
-              <ScrollView style={{ maxHeight: 380 }}>
-                <Text style={styles.categoryGroupHeader}>{t('recipes.food')}</Text>
-                {FOOD_CATEGORIES.map((cat) => (
-                  <Pressable
-                    key={cat}
-                    onPress={() => {
-                      setCategory(cat);
-                      setShowCategoryPicker(false);
-                    }}
-                    style={[
-                      styles.categoryOption,
-                      category === cat && styles.categoryOptionSelected,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.categoryOptionText,
-                        category === cat && styles.categoryOptionTextSelected,
-                      ]}
-                    >
-                      {cat}
-                    </Text>
-                    {category === cat && (
-                      <VectorIcon name="Check" size={16} color={Colors.brand.primary} />
-                    )}
-                  </Pressable>
-                ))}
+            <Pressable style={styles.categoryPickerModal} onPress={() => {}}>
+              <Text style={styles.categoryPickerTitle}>
+                {isDe ? 'Rezeptgruppe wählen' : 'Select Recipe Group'}
+              </Text>
 
-                <Text style={[styles.categoryGroupHeader, { marginTop: Spacing.md }]}>
-                  {t('recipes.drinks')}
-                </Text>
-                {DRINK_CATEGORIES.map((cat) => (
-                  <Pressable
-                    key={cat}
-                    onPress={() => {
-                      setCategory(cat);
-                      setShowCategoryPicker(false);
-                    }}
-                    style={[
-                      styles.categoryOption,
-                      category === cat && styles.categoryOptionSelected,
-                    ]}
-                  >
-                    <Text
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: Spacing.sm }}>
+                <TextInput
+                  value={customGroupInput}
+                  onChangeText={setCustomGroupInput}
+                  placeholder={
+                    customGroupParentId
+                      ? isDe
+                        ? `Untergruppe in ${recipeGroupService.getGroupLabel(customGroupParentId, language)}...`
+                        : `Subgroup in ${recipeGroupService.getGroupLabel(customGroupParentId, language)}...`
+                      : isDe
+                      ? 'Neue Gruppe (z. B. Pasta, Beef)...'
+                      : 'New group (e.g. Pasta, Beef)...'
+                  }
+                  placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
+                  style={[styles.textInput, { flex: 1, height: 38 }]}
+                />
+                <Pressable
+                  onPress={async () => {
+                    const trimmed = customGroupInput.trim();
+                    if (!trimmed) return;
+                    const created = await recipeGroupService.addGroup(trimmed, customGroupParentId);
+                    setCategory(recipeGroupService.getGroupLabel(created, language));
+                    setCustomGroupInput('');
+                    setCustomGroupParentId(null);
+                    setShowCategoryPicker(false);
+                  }}
+                  style={{
+                    backgroundColor: Colors.brand.primary,
+                    paddingHorizontal: 12,
+                    borderRadius: Radius.md,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>
+                    {t('itemModal.createGroupBtn')}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <ScrollView style={{ maxHeight: 380 }}>
+                {recipeGroupService.getGroupsTree().map(({ group, depth }) => {
+                  const label = recipeGroupService.getGroupLabel(group, language);
+                  const pathLabel = recipeGroupService.getGroupPath(group.id, language);
+                  const isSel =
+                    category === label ||
+                    category === pathLabel ||
+                    recipeGroupService.resolveGroup(category)?.id === group.id;
+                  return (
+                    <View
+                      key={group.id}
                       style={[
-                        styles.categoryOptionText,
-                        category === cat && styles.categoryOptionTextSelected,
+                        styles.categoryOption,
+                        isSel && styles.categoryOptionSelected,
+                        depth > 0 && { paddingLeft: 12 + depth * 14 },
                       ]}
                     >
-                      {cat}
-                    </Text>
-                    {category === cat && (
-                      <VectorIcon name="Check" size={16} color={Colors.brand.primary} />
-                    )}
-                  </Pressable>
-                ))}
+                      <Pressable
+                        onPress={() => {
+                          setCategory(label);
+                          setShowCategoryPicker(false);
+                        }}
+                        style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                      >
+                        <VectorIcon
+                          name={depth === 0 ? 'FolderOpen' : 'Folder'}
+                          size={14}
+                          color={isSel ? Colors.brand.primary : Colors.neutral.textTertiary}
+                        />
+                        <Text
+                          style={[
+                            styles.categoryOptionText,
+                            isSel && styles.categoryOptionTextSelected,
+                          ]}
+                        >
+                          {depth > 0 ? `↳ ${label}` : label}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setCustomGroupParentId(group.id)}
+                        hitSlop={6}
+                        style={{ padding: 4 }}
+                      >
+                        <VectorIcon name="FolderPlus" size={14} color={Colors.brand.primary} />
+                      </Pressable>
+                      {isSel && (
+                        <VectorIcon name="Check" size={16} color={Colors.brand.primary} />
+                      )}
+                    </View>
+                  );
+                })}
               </ScrollView>
-            </View>
+            </Pressable>
           </Pressable>
         </Modal>
 

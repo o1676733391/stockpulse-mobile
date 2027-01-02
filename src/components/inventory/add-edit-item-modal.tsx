@@ -487,18 +487,20 @@ export function AddEditInventoryModal({
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.unitChipsRow}
               >
-                {upperGroups.map((group) => {
+                {upperGroupService.getGroupsTree().map(({ group, depth }) => {
                   const groupLabel = upperGroupService.getGroupLabel(group, language);
+                  const displayLabel = depth > 0 ? upperGroupService.getGroupPath(group.id, language) : groupLabel;
                   const active =
                     category === groupLabel ||
-                    upperGroupService.matchesGroup(category, group.id);
+                    category === displayLabel ||
+                    upperGroupService.resolveGroup(category)?.id === group.id;
                   const isDrinkGroup = group.type === 'drinks';
 
                   return (
                     <Pressable
                       key={group.id}
                       onPress={() => {
-                        setCategory(groupLabel);
+                        setCategory(displayLabel);
                         if (!unitManuallySelected && !isEdit && isDrinkGroup && (unit === 'kg' || unit === 'g')) {
                           setUnit('bottle');
                         }
@@ -507,12 +509,12 @@ export function AddEditInventoryModal({
                     >
                       <View style={styles.groupChipInner}>
                         <VectorIcon
-                          name={isDrinkGroup ? 'Coffee' : 'Box'}
+                          name={depth > 0 ? 'Folder' : isDrinkGroup ? 'Coffee' : 'Box'}
                           size={13}
                           color={active ? Colors.brand.dark : Colors.neutral.textSecondary}
                         />
                         <Text style={[styles.unitChipText, active && styles.unitChipTextActive]}>
-                          {groupLabel}
+                          {displayLabel}
                         </Text>
                       </View>
                     </Pressable>

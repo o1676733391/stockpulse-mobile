@@ -85,7 +85,7 @@
     "invoices": "Factures",
     "deliveryNotes": "Bons de livraison",
     "events": "Événements & Traiteur",
-    "recipeTools": "Outils recettes & menus"
+    "recipeTools": "Calcul"
   },
   "auth": {
     "welcomeBack": "Bon retour",
@@ -968,7 +968,7 @@
     "scheduleAndCalculate": "Planifier et calculer"
   },
   "recipeTools": {
-    "title": "Outils Recettes & Menus",
+    "title": "Calcul",
     "subtitle": "Menu engineering, calcul des marges & mise à l'échelle des lots",
     "costCalculator": "Calculateur de marge & coût matière",
     "costCalculatorDesc": "Analyser le ratio coût matière %, la marge brute & la matrice BCG",
@@ -1070,7 +1070,7 @@
       "eventsTitle": "Events & Catering",
       "eventsSub": "Banquet planning, prep schedules & BOM ingredient forecasting",
       "eventsBadge": "Planning",
-      "recipeToolsTitle": "Recipe & Menu Tools",
+      "recipeToolsTitle": "Calcul",
       "recipeToolsSub": "Menu cost matrix, profit margin analysis & batch prep scaler",
       "recipeToolsBadge": "Engineering"
     },

@@ -85,7 +85,7 @@
     "invoices": "Invoices",
     "deliveryNotes": "Delivery Notes",
     "events": "Events & Catering",
-    "recipeTools": "Recipe & Menu Tools"
+    "recipeTools": "Calculation"
   },
   "more": {
     "title": "More",
@@ -792,8 +792,8 @@
     "revertSuccess": "Inventory stock changes were rolled back."
   },
   "recipes": {
-    "title": "Recipes & BOM",
-    "subtitle": "Bill of Materials & Inventory Depletion",
+    "title": "Recipes",
+    "subtitle": "Recipes & Recipe Groups",
     "newRecipe": "New Recipe",
     "editRecipe": "Edit Recipe",
     "recipeName": "Recipe / Menu Name",
@@ -983,8 +983,8 @@
     "scheduleAndCalculate": "Schedule & Explode BOM"
   },
   "recipeTools": {
-    "title": "Recipe & Menu Tools",
-    "subtitle": "Menu engineering, food costing & batch prep scaling",
+    "title": "Calculation",
+    "subtitle": "Dish pricing calculation, surcharges & ticket price",
     "costCalculator": "Menu Cost & Margin Matrix",
     "costCalculatorDesc": "Analyze food cost %, target margins & BCG menu engineering quadrant",
     "batchScaler": "Recipe Batch Scaler",
@@ -1061,8 +1061,8 @@
       "stockItemsTitle": "Stock Items & Upper Groups",
       "stockItemsSub": "Raw ingredients, drinks, custom upper groups, BBD batches & stock counts",
       "stockItemsBadge": "Stock & Drinks",
-      "recipesTitle": "Recipes & BOM",
-      "recipesSub": "Dish & drink recipes, ingredient ratios & automatic stock deduction",
+      "recipesTitle": "Recipes",
+      "recipesSub": "Dish & drink recipes organized in groups",
       "recipesBadge": "BOM Recipes",
       "invoicesTitle": "Invoices & Receipts",
       "invoicesSub": "Supplier delivery invoices & POS order form receipts",
@@ -1075,8 +1075,8 @@
       "eventsTitle": "Events & Catering",
       "eventsSub": "Banquet planning, prep schedules & BOM ingredient forecasting",
       "eventsBadge": "Planning",
-      "recipeToolsTitle": "Recipe & Menu Tools",
-      "recipeToolsSub": "Menu cost matrix, profit margin analysis & batch prep scaler",
+      "recipeToolsTitle": "Calculation",
+      "recipeToolsSub": "Dish pricing calculation, surcharges & ticket price",
       "recipeToolsBadge": "Engineering"
     },
     "stats": {

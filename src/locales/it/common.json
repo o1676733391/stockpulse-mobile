@@ -85,7 +85,7 @@
     "invoices": "Fatture",
     "deliveryNotes": "Bolle di consegna",
     "events": "Eventi & Catering",
-    "recipeTools": "Strumenti ricette e menu"
+    "recipeTools": "Calcolo"
   },
   "auth": {
     "welcomeBack": "Bentornato",
@@ -968,7 +968,7 @@
     "scheduleAndCalculate": "Pianifica e calcola BOM"
   },
   "recipeTools": {
-    "title": "Strumenti Ricette & Menu",
+    "title": "Calcolo",
     "subtitle": "Menu engineering, calcolo food cost & dosaggio lotti",
     "costCalculator": "Calcolatore food cost & margini",
     "costCalculatorDesc": "Analizza % food cost, margine di contribuzione & matrice BCG",
@@ -1070,7 +1070,7 @@
       "eventsTitle": "Events & Catering",
       "eventsSub": "Banquet planning, prep schedules & BOM ingredient forecasting",
       "eventsBadge": "Planning",
-      "recipeToolsTitle": "Recipe & Menu Tools",
+      "recipeToolsTitle": "Calcolo",
       "recipeToolsSub": "Menu cost matrix, profit margin analysis & batch prep scaler",
       "recipeToolsBadge": "Engineering"
     },

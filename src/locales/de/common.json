@@ -85,7 +85,7 @@
     "invoices": "Rechnungen",
     "deliveryNotes": "Lieferscheine",
     "events": "Veranstaltungen & Catering",
-    "recipeTools": "Rezept- & Menü-Tools"
+    "recipeTools": "Kalkulation"
   },
   "more": {
     "title": "Mehr",
@@ -792,8 +792,8 @@
     "revertSuccess": "Die Bestandsänderungen wurden rückgängig gemacht."
   },
   "recipes": {
-    "title": "Rezepte & Stücklisten",
-    "subtitle": "Stücklisten & automatische Lagerabbuchung",
+    "title": "Rezepte",
+    "subtitle": "Rezepte & Rezeptgruppen",
     "newRecipe": "Neues Rezept",
     "editRecipe": "Rezept bearbeiten",
     "recipeName": "Rezept- / Gerichtsname",
@@ -983,8 +983,8 @@
     "scheduleAndCalculate": "Planen & Bedarf berechnen"
   },
   "recipeTools": {
-    "title": "Rezept- & Menü-Tools",
-    "subtitle": "Menü-Engineering, Deckungsbeiträge & Chargenskalierung",
+    "title": "Kalkulation",
+    "subtitle": "Gericht-Kalkulation, Zuschläge & Kartenpreis",
     "costCalculator": "Menükosten- & Margenmatrix",
     "costCalculatorDesc": "Wareneinsatz %, Deckungsbeitrag & BCG-Matrix analysieren",
     "batchScaler": "Rezept-Chargenskalierer",
@@ -1061,8 +1061,8 @@
       "stockItemsTitle": "Lagerartikel & Obergruppen",
       "stockItemsSub": "Rohstoffe, Getränke, eigene Obergruppen, MHD-Chargen & Bestandszählung",
       "stockItemsBadge": "Lager & Getränke",
-      "recipesTitle": "Rezepte & Stücklisten (BOM)",
-      "recipesSub": "Gerichte, Getränke-Rezepturen, Zutatenmengen & automatische Abbuchung",
+      "recipesTitle": "Rezepte",
+      "recipesSub": "Gerichte, Getränke-Rezepturen & Rezeptgruppen",
       "recipesBadge": "Rezepturen",
       "invoicesTitle": "Rechnungen & Belege",
       "invoicesSub": "Lieferantenrechnungen & Kassenbelege prüfen",
@@ -1075,8 +1075,8 @@
       "eventsTitle": "Veranstaltungen & Catering",
       "eventsSub": "Bankette, Vorbereitung & Stücklisten-Bedarfsprognose",
       "eventsBadge": "Planung",
-      "recipeToolsTitle": "Rezept- & Menü-Tools",
-      "recipeToolsSub": "Menükalkulation, Deckungsbeiträge & Chargenskalierung",
+      "recipeToolsTitle": "Kalkulation",
+      "recipeToolsSub": "Gericht-Kalkulation, Zuschläge & Kartenpreis",
       "recipeToolsBadge": "Kalkulation"
     },
     "stats": {

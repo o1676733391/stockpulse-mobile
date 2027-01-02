@@ -69,8 +69,14 @@ export default function InventoryListScreen() {
   const [showUpperGroupModal, setShowUpperGroupModal] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupType, setNewGroupType] = useState<'drinks' | 'food'>('drinks');
+  const [newGroupParentId, setNewGroupParentId] = useState<string | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set());
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [recognitionResult, setRecognitionResult] = useState<DocumentRecognitionResult | null>(null);
   const [importingDoc, setImportingDoc] = useState(false);
+  const isDe = language === 'de';
 
   const handlePickDocument = async () => {
     if (importingDoc) return;
@@ -147,19 +153,170 @@ export default function InventoryListScreen() {
     const created = await upperGroupService.addCustomGroup(
       trimmed,
       newGroupType,
-      newGroupType === 'drinks' ? 'Coffee' : 'Box'
+      newGroupType === 'drinks' ? 'bottle' : 'kg',
+      newGroupParentId
     );
     setNewGroupName('');
+    setNewGroupParentId(null);
     setSelectedGroupId(created.id);
     setShowUpperGroupModal(false);
   };
 
-  const handleDeleteUpperGroup = async (groupId: string) => {
-    await upperGroupService.removeCustomGroup(groupId);
-    if (selectedGroupId === groupId) {
-      setSelectedGroupId('all');
-    }
+  const handleDeleteUpperGroup = (group: UpperGroup) => {
+    const label = upperGroupService.getGroupLabel(group, language);
+    const childCount = upperGroupService.getDescendantIds(group.id).length - 1;
+    Alert.alert(
+      isDe ? 'Obergruppe löschen' : 'Delete Group',
+      childCount > 0
+        ? isDe
+          ? `Möchten Sie „${label}“ inklusive ${childCount} Unterordner wirklich löschen?`
+          : `Delete "${label}" along with ${childCount} subfolder(s)?`
+        : isDe
+        ? `Möchten Sie „${label}“ wirklich löschen?`
+        : `Are you sure you want to delete "${label}"?`,
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('common.delete'),
+          style: 'destructive',
+          onPress: async () => {
+            const removedIds = new Set(upperGroupService.getDescendantIds(group.id));
+            await upperGroupService.deleteGroup(group.id);
+            if (removedIds.has(selectedGroupId)) {
+              setSelectedGroupId(group.parentId || 'all');
+            }
+            if (newGroupParentId && removedIds.has(newGroupParentId)) {
+              setNewGroupParentId(null);
+            }
+          },
+        },
+      ]
+    );
   };
+
+  const handleQuickDeleteItem = (item: InventoryItem) => {
+    if (deletingIds.has(item.id)) return;
+    Alert.alert(
+      isDe ? 'Artikel löschen' : 'Delete Item',
+      isDe
+        ? `„${item.name}“ wirklich aus dem Inventar löschen?`
+        : `Are you sure you want to delete "${item.name}" from inventory?`,
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('common.delete'),
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setDeletingIds((prev) => new Set(prev).add(item.id));
+              await inventoryService.deleteItem(item.id);
+              setItems((prev) => prev.filter((i) => i.id !== item.id));
+              setSelectedItemIds((prev) => {
+                const next = new Set(prev);
+                next.delete(item.id);
+                return next;
+              });
+            } catch (err: any) {
+              Alert.alert(
+                isDe ? 'Fehler' : 'Error',
+                err?.message || (isDe ? 'Artikel konnte nicht gelöscht werden' : 'Could not delete item')
+              );
+            } finally {
+              setDeletingIds((prev) => {
+                const next = new Set(prev);
+                next.delete(item.id);
+                return next;
+              });
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const toggleItemSelected = (itemId: string) => {
+    setSelectedItemIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) {
+        next.delete(itemId);
+      } else {
+        next.add(itemId);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkDeleteSelected = () => {
+    const ids = Array.from(selectedItemIds);
+    if (ids.length === 0 || bulkDeleting) return;
+    Alert.alert(
+      isDe ? `${ids.length} Artikel löschen` : `Delete ${ids.length} Item(s)`,
+      isDe
+        ? `Möchten Sie ${ids.length} ausgewählte Artikel dauerhaft aus dem Inventar entfernen?`
+        : `Are you sure you want to delete ${ids.length} selected inventory item(s)?`,
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('common.delete'),
+          style: 'destructive',
+          onPress: async () => {
+            setBulkDeleting(true);
+            try {
+              const results = await Promise.allSettled(
+                ids.map((id) => inventoryService.deleteItem(id).then(() => id))
+              );
+              const deletedSet = new Set<string>();
+              for (const r of results) {
+                if (r.status === 'fulfilled') deletedSet.add(r.value);
+              }
+              setItems((prev) => prev.filter((it) => !deletedSet.has(it.id)));
+              setSelectedItemIds(new Set());
+              setSelectionMode(false);
+            } finally {
+              setBulkDeleting(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // Folder hierarchy views derived from upperGroups
+  const topLevelGroups = useMemo(() => {
+    void upperGroups;
+    return upperGroupService.getChildGroups(null);
+  }, [upperGroups]);
+
+  const groupsTree = useMemo(() => {
+    void upperGroups;
+    return upperGroupService.getGroupsTree();
+  }, [upperGroups]);
+
+  const activeAncestors = useMemo(() => {
+    void upperGroups;
+    if (selectedGroupId === 'all') return [];
+    return upperGroupService.getAncestors(selectedGroupId);
+  }, [selectedGroupId, upperGroups]);
+
+  const activeSubfolders = useMemo(() => {
+    void upperGroups;
+    if (selectedGroupId === 'all') return [];
+    const directChildren = upperGroupService.getChildGroups(selectedGroupId);
+    if (directChildren.length > 0) return directChildren;
+    const current = upperGroupService.resolveGroup(selectedGroupId);
+    if (current?.parentId) {
+      return upperGroupService.getChildGroups(current.parentId);
+    }
+    return [];
+  }, [selectedGroupId, upperGroups]);
+
+  const activeFolderParentForSub = useMemo(() => {
+    if (selectedGroupId === 'all') return null;
+    const directChildren = upperGroupService.getChildGroups(selectedGroupId);
+    if (directChildren.length > 0) return selectedGroupId;
+    const current = upperGroupService.resolveGroup(selectedGroupId);
+    return current?.parentId || selectedGroupId;
+  }, [selectedGroupId, upperGroups]);
 
   // Filter & Sort Logic using language-independent IDs and multilingual upperGroupService matching
   const filtered = useMemo(() => {
@@ -319,10 +476,12 @@ export default function InventoryListScreen() {
             </Text>
           </Pressable>
 
-          {upperGroups.map((group) => {
-            const active = selectedGroupId === group.id;
+          {topLevelGroups.map((group) => {
+            const active =
+              selectedGroupId === group.id ||
+              activeAncestors.some((a) => a.id === group.id);
             const label = upperGroupService.getGroupLabel(group, language);
-            const isDrink = group.type === 'drinks';
+            const childCount = upperGroupService.getChildGroups(group.id).length;
 
             return (
               <Pressable
@@ -331,7 +490,7 @@ export default function InventoryListScreen() {
                 style={[styles.groupChip, active && styles.groupChipActive]}
               >
                 <VectorIcon
-                  name={isDrink ? 'Coffee' : 'Box'}
+                  name={childCount > 0 ? 'FolderOpen' : 'Folder'}
                   size={12}
                   color={active ? '#FFFFFF' : Colors.neutral.textSecondary}
                 />
@@ -342,19 +501,100 @@ export default function InventoryListScreen() {
                   ]}
                 >
                   {label}
+                  {childCount > 0 ? ` (${childCount})` : ''}
                 </Text>
               </Pressable>
             );
           })}
 
           <Pressable
-            onPress={() => setShowUpperGroupModal(true)}
+            onPress={() => {
+              setNewGroupParentId(null);
+              setShowUpperGroupModal(true);
+            }}
             style={styles.addUpperGroupChip}
           >
-            <VectorIcon name="Plus" size={13} color={Colors.brand.dark} />
+            <VectorIcon name="FolderPlus" size={13} color={Colors.brand.dark} />
             <Text style={styles.addUpperGroupChipText}>{t('upperGroups.addButton')}</Text>
           </Pressable>
         </ScrollView>
+
+        {/* Subfolders & Breadcrumb Row when inside a parent folder */}
+        {selectedGroupId !== 'all' && (
+          <View style={styles.subfolderSection}>
+            {activeAncestors.length > 0 && (
+              <View style={styles.breadcrumbRow}>
+                <Pressable onPress={() => setSelectedGroupId('all')}>
+                  <Text style={styles.breadcrumbLink}>{t('common.all')}</Text>
+                </Pressable>
+                {activeAncestors.map((anc, idx) => {
+                  const isLast = idx === activeAncestors.length - 1;
+                  return (
+                    <React.Fragment key={anc.id}>
+                      <VectorIcon name="ChevronRight" size={12} color={Colors.neutral.textTertiary} />
+                      <Pressable onPress={() => setSelectedGroupId(anc.id)}>
+                        <Text
+                          style={[
+                            styles.breadcrumbLink,
+                            isLast && styles.breadcrumbCurrent,
+                          ]}
+                        >
+                          {upperGroupService.getGroupLabel(anc, language)}
+                        </Text>
+                      </Pressable>
+                    </React.Fragment>
+                  );
+                })}
+              </View>
+            )}
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.horizontalScroll}
+              contentContainerStyle={[styles.chipsScrollRow, styles.chipsScrollContainer]}
+            >
+              {activeSubfolders.map((sub) => {
+                const subActive = selectedGroupId === sub.id;
+                const subLabel = upperGroupService.getGroupLabel(sub, language);
+                return (
+                  <Pressable
+                    key={sub.id}
+                    onPress={() => setSelectedGroupId(sub.id)}
+                    style={[styles.subfolderChip, subActive && styles.subfolderChipActive]}
+                  >
+                    <VectorIcon
+                      name="Folder"
+                      size={11}
+                      color={subActive ? '#FFFFFF' : Colors.brand.dark}
+                    />
+                    <Text
+                      style={[
+                        styles.subfolderChipText,
+                        subActive && styles.subfolderChipTextActive,
+                      ]}
+                    >
+                      {subLabel}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+
+              <Pressable
+                onPress={() => {
+                  setNewGroupParentId(activeFolderParentForSub || selectedGroupId);
+                  setShowUpperGroupModal(true);
+                }}
+                style={styles.addSubfolderChip}
+              >
+                <VectorIcon name="Plus" size={11} color={Colors.brand.primary} />
+                <Text style={styles.addSubfolderChipText}>
+                  {isDe ? 'Unterordner' : 'Subfolder'}
+                </Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        )}
 
         {/* Status Chips */}
         <ScrollView
@@ -385,7 +625,7 @@ export default function InventoryListScreen() {
         </ScrollView>
       </View>
 
-      {/* ── Summary Bar ── */}
+      {/* ── Summary Bar & Quick Bulk Delete Toggle ── */}
       <View style={styles.summaryBar}>
         <View style={styles.summaryLeft}>
           <Text style={styles.summaryText}>
@@ -398,10 +638,97 @@ export default function InventoryListScreen() {
             </View>
           )}
         </View>
-        <Text style={styles.summaryText}>
-          {t('common.value')} <Text style={styles.summaryBold}>{loading ? '--' : formatCurrency(totalValue)}</Text>
-        </Text>
+        <View style={styles.summaryRight}>
+          <Text style={styles.summaryText}>
+            <Text style={styles.summaryBold}>{loading ? '--' : formatCurrency(totalValue)}</Text>
+          </Text>
+          {!loading && filtered.length > 0 && (
+            <Pressable
+              onPress={() => {
+                setSelectionMode((prev) => {
+                  if (prev) setSelectedItemIds(new Set());
+                  return !prev;
+                });
+              }}
+              style={[
+                styles.bulkToggleBtn,
+                selectionMode && styles.bulkToggleBtnActive,
+              ]}
+            >
+              <VectorIcon
+                name={selectionMode ? 'X' : 'CheckSquare'}
+                size={12}
+                color={selectionMode ? '#FFFFFF' : Colors.critical.main}
+              />
+              <Text
+                style={[
+                  styles.bulkToggleText,
+                  selectionMode && styles.bulkToggleTextActive,
+                ]}
+              >
+                {selectionMode
+                  ? t('common.cancel')
+                  : isDe
+                  ? 'Löschen'
+                  : 'Select'}
+              </Text>
+            </Pressable>
+          )}
+        </View>
       </View>
+
+      {/* Bulk Selection Action Bar */}
+      {selectionMode && (
+        <View style={styles.bulkActionBar}>
+          <Pressable
+            onPress={() => {
+              if (selectedItemIds.size === filtered.length) {
+                setSelectedItemIds(new Set());
+              } else {
+                setSelectedItemIds(new Set(filtered.map((it) => it.id)));
+              }
+            }}
+            style={styles.bulkSelectAllBtn}
+          >
+            <VectorIcon
+              name={selectedItemIds.size === filtered.length && filtered.length > 0 ? 'CheckSquare' : 'Square'}
+              size={15}
+              color={Colors.brand.dark}
+            />
+            <Text style={styles.bulkSelectAllText}>
+              {selectedItemIds.size === filtered.length && filtered.length > 0
+                ? isDe
+                  ? 'Auswahl aufheben'
+                  : 'Deselect All'
+                : isDe
+                ? `Alle wählen (${filtered.length})`
+                : `Select All (${filtered.length})`}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleBulkDeleteSelected}
+            disabled={selectedItemIds.size === 0 || bulkDeleting}
+            style={[
+              styles.bulkDeleteConfirmBtn,
+              (selectedItemIds.size === 0 || bulkDeleting) && { opacity: 0.45 },
+            ]}
+          >
+            {bulkDeleting ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <>
+                <VectorIcon name="Trash2" size={14} color="#FFFFFF" />
+                <Text style={styles.bulkDeleteConfirmText}>
+                  {isDe
+                    ? `Löschen (${selectedItemIds.size})`
+                    : `Delete (${selectedItemIds.size})`}
+                </Text>
+              </>
+            )}
+          </Pressable>
+        </View>
+      )}
 
       {/* ── Item List ── */}
       <ScrollView
@@ -465,15 +792,41 @@ export default function InventoryListScreen() {
               ? Colors.orange.main
               : undefined;
 
+          const isSelected = selectedItemIds.has(item.id);
+          const isDeleting = deletingIds.has(item.id);
+
           return (
             <Card
               key={item.id}
-              onPress={() => router.push(`/inventory/${item.id}` as any)}
+              onPress={() => {
+                if (selectionMode) {
+                  toggleItemSelected(item.id);
+                } else {
+                  router.push(`/inventory/${item.id}` as any);
+                }
+              }}
               urgencyColor={urgencyColor}
-              style={styles.itemCard}
+              style={[
+                styles.itemCard,
+                selectionMode && isSelected && styles.itemCardSelected,
+              ]}
             >
-              {/* Row 1: Title, Category, Badges */}
+              {/* Row 1: Title, Category, Badges & Quick Delete */}
               <View style={styles.itemHeader}>
+                {selectionMode && (
+                  <Pressable
+                    onPress={() => toggleItemSelected(item.id)}
+                    hitSlop={8}
+                    style={styles.selectCheckboxBtn}
+                  >
+                    <VectorIcon
+                      name={isSelected ? 'CheckSquare' : 'Square'}
+                      size={20}
+                      color={isSelected ? Colors.critical.main : Colors.neutral.textTertiary}
+                    />
+                  </Pressable>
+                )}
+
                 <View style={styles.itemInfo}>
                   <View style={styles.titleRow}>
                     <Text style={styles.itemName}>{item.name}</Text>
@@ -489,9 +842,33 @@ export default function InventoryListScreen() {
                   </Text>
                 </View>
 
-                <View style={styles.badgeColumn}>
-                  <Badge variant={variant}>{label}</Badge>
-                  {needsReview && <Badge variant="orange">{t('stockCount.discrepancyTiers.minor')}</Badge>}
+                <View style={styles.cardRightActions}>
+                  <View style={styles.badgeColumn}>
+                    <Badge variant={variant}>{label}</Badge>
+                    {needsReview && <Badge variant="orange">{t('stockCount.discrepancyTiers.minor')}</Badge>}
+                  </View>
+
+                  {!selectionMode && (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        handleQuickDeleteItem(item);
+                      }}
+                      disabled={isDeleting}
+                      hitSlop={6}
+                      style={({ pressed }) => [
+                        styles.quickDeleteBtn,
+                        pressed && styles.pressed,
+                      ]}
+                      accessibilityLabel={isDe ? `${item.name} löschen` : `Delete ${item.name}`}
+                    >
+                      {isDeleting ? (
+                        <ActivityIndicator size="small" color={Colors.critical.main} />
+                      ) : (
+                        <VectorIcon name="Trash2" size={15} color={Colors.critical.main} />
+                      )}
+                    </Pressable>
+                  )}
                 </View>
               </View>
 
@@ -568,64 +945,140 @@ export default function InventoryListScreen() {
               </Pressable>
             </View>
 
-            {/* Create New Upper Group Form */}
+            {/* Create New Upper Group / Subfolder Form */}
             <View style={styles.createUpperGroupBox}>
-              <Text style={styles.createUpperGroupLabel}>{t('upperGroups.typeLabel')}</Text>
-              <View style={styles.typeRow}>
+              <Text style={styles.createUpperGroupLabel}>
+                {isDe ? 'Übergeordneter Ordner (optional)' : 'Parent Folder (Optional)'}
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+              >
                 <Pressable
-                  onPress={() => setNewGroupType('drinks')}
+                  onPress={() => setNewGroupParentId(null)}
                   style={[
-                    styles.typeBtn,
-                    newGroupType === 'drinks' && styles.typeBtnActive,
+                    styles.parentPickChip,
+                    newGroupParentId === null && styles.parentPickChipActive,
                   ]}
                 >
-                  <VectorIcon
-                    name="Coffee"
-                    size={15}
-                    color={newGroupType === 'drinks' ? Colors.brand.dark : Colors.neutral.textSecondary}
-                  />
                   <Text
                     style={[
-                      styles.typeBtnText,
-                      newGroupType === 'drinks' && styles.typeBtnTextActive,
+                      styles.parentPickChipText,
+                      newGroupParentId === null && styles.parentPickChipTextActive,
                     ]}
                   >
-                    {t('upperGroups.typeDrinks')}
+                    {isDe ? 'Hauptordner (Ebene 1)' : 'Top-Level Folder'}
                   </Text>
                 </Pressable>
+                {groupsTree.map(({ group, depth }) => {
+                  const isSel = newGroupParentId === group.id;
+                  const lbl = upperGroupService.getGroupLabel(group, language);
+                  return (
+                    <Pressable
+                      key={group.id}
+                      onPress={() => {
+                        setNewGroupParentId(group.id);
+                        setNewGroupType(group.type === 'drinks' ? 'drinks' : 'food');
+                      }}
+                      style={[
+                        styles.parentPickChip,
+                        isSel && styles.parentPickChipActive,
+                      ]}
+                    >
+                      <VectorIcon
+                        name="Folder"
+                        size={11}
+                        color={isSel ? '#FFFFFF' : Colors.neutral.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.parentPickChipText,
+                          isSel && styles.parentPickChipTextActive,
+                        ]}
+                      >
+                        {depth > 0 ? `${'› '.repeat(depth)}${lbl}` : lbl}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
 
-                <Pressable
-                  onPress={() => setNewGroupType('food')}
-                  style={[
-                    styles.typeBtn,
-                    newGroupType === 'food' && styles.typeBtnActive,
-                  ]}
-                >
-                  <VectorIcon
-                    name="Box"
-                    size={15}
-                    color={newGroupType === 'food' ? Colors.brand.dark : Colors.neutral.textSecondary}
-                  />
-                  <Text
-                    style={[
-                      styles.typeBtnText,
-                      newGroupType === 'food' && styles.typeBtnTextActive,
-                    ]}
-                  >
-                    {t('upperGroups.typeFood')}
+              {!newGroupParentId && (
+                <>
+                  <Text style={[styles.createUpperGroupLabel, { marginTop: Spacing.xs }]}>
+                    {t('upperGroups.typeLabel')}
                   </Text>
-                </Pressable>
-              </View>
+                  <View style={styles.typeRow}>
+                    <Pressable
+                      onPress={() => setNewGroupType('drinks')}
+                      style={[
+                        styles.typeBtn,
+                        newGroupType === 'drinks' && styles.typeBtnActive,
+                      ]}
+                    >
+                      <VectorIcon
+                        name="Folder"
+                        size={15}
+                        color={newGroupType === 'drinks' ? Colors.brand.dark : Colors.neutral.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.typeBtnText,
+                          newGroupType === 'drinks' && styles.typeBtnTextActive,
+                        ]}
+                      >
+                        {t('upperGroups.typeDrinks')}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => setNewGroupType('food')}
+                      style={[
+                        styles.typeBtn,
+                        newGroupType === 'food' && styles.typeBtnActive,
+                      ]}
+                    >
+                      <VectorIcon
+                        name="Folder"
+                        size={15}
+                        color={newGroupType === 'food' ? Colors.brand.dark : Colors.neutral.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.typeBtnText,
+                          newGroupType === 'food' && styles.typeBtnTextActive,
+                        ]}
+                      >
+                        {t('upperGroups.typeFood')}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </>
+              )}
 
               <Text style={[styles.createUpperGroupLabel, { marginTop: Spacing.xs }]}>
-                {t('upperGroups.nameLabel')}
+                {newGroupParentId
+                  ? isDe
+                    ? `Neuer Unterordner in „${upperGroupService.getGroupLabel(newGroupParentId, language)}“`
+                    : `New Subfolder inside "${upperGroupService.getGroupLabel(newGroupParentId, language)}"`
+                  : t('upperGroups.nameLabel')}
               </Text>
               <View style={styles.newGroupRow}>
                 <TextInput
                   value={newGroupName}
                   onChangeText={setNewGroupName}
-                  placeholder={t('upperGroups.namePlaceholder')}
+                  placeholder={
+                    newGroupParentId
+                      ? isDe
+                        ? 'z. B. Weißwein, Rotwein...'
+                        : 'e.g. White wine, Red wine...'
+                      : t('upperGroups.namePlaceholder')
+                  }
                   placeholderTextColor={Colors.neutral.textTertiary}
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
                   style={styles.newGroupInput}
                 />
                 <Button
@@ -637,14 +1090,33 @@ export default function InventoryListScreen() {
               </View>
             </View>
 
-            {/* Existing Upper Groups List */}
-            <Text style={styles.existingGroupsTitle}>{t('upperGroups.existingGroups')}</Text>
+            {/* Existing Upper Groups & Subfolders Tree */}
+            <View style={styles.existingGroupsHeaderRow}>
+              <Text style={styles.existingGroupsTitle}>{t('upperGroups.existingGroups')}</Text>
+              <Pressable
+                onPress={async () => {
+                  await upperGroupService.restoreBuiltinGroups();
+                }}
+                hitSlop={6}
+              >
+                <Text style={styles.restoreDefaultsLink}>
+                  {isDe ? 'Standard wiederherstellen' : 'Restore defaults'}
+                </Text>
+              </Pressable>
+            </View>
             <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
-              {upperGroups.map((group) => {
+              {groupsTree.map(({ group, depth }) => {
                 const label = upperGroupService.getGroupLabel(group, language);
                 const isDrink = group.type === 'drinks';
+                const childCount = upperGroupService.getChildGroups(group.id).length;
                 return (
-                  <View key={group.id} style={styles.existingGroupRow}>
+                  <View
+                    key={group.id}
+                    style={[
+                      styles.existingGroupRow,
+                      depth > 0 && { paddingLeft: Math.min(depth * 20, 60) },
+                    ]}
+                  >
                     <Pressable
                       onPress={() => {
                         setSelectedGroupId(group.id);
@@ -659,29 +1131,48 @@ export default function InventoryListScreen() {
                         ]}
                       >
                         <VectorIcon
-                          name={isDrink ? 'Coffee' : 'Box'}
+                          name={childCount > 0 ? 'FolderOpen' : 'Folder'}
                           size={15}
                           color={isDrink ? Colors.info.dark : Colors.brand.dark}
                         />
                       </View>
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.existingGroupName}>{label}</Text>
+                        <Text style={styles.existingGroupName}>
+                          {depth > 0 ? `↳ ${label}` : label}
+                        </Text>
                         <Text style={styles.existingGroupMeta}>
-                          {isDrink ? t('upperGroups.typeDrinks') : t('upperGroups.typeFood')} ·{' '}
-                          {group.isCustom ? t('upperGroups.customBadge') : t('upperGroups.defaultBadge')}
+                          {depth > 0 && group.parentId
+                            ? upperGroupService.getGroupPath(group.id, language)
+                            : isDrink
+                            ? t('upperGroups.typeDrinks')
+                            : t('upperGroups.typeFood')}
+                          {childCount > 0
+                            ? ` · ${childCount} ${isDe ? 'Unterordner' : 'subfolders'}`
+                            : ''}
                         </Text>
                       </View>
                     </Pressable>
 
-                    {group.isCustom && (
-                      <Pressable
-                        onPress={() => handleDeleteUpperGroup(group.id)}
-                        hitSlop={8}
-                        style={styles.deleteGroupBtn}
-                      >
-                        <VectorIcon name="Trash2" size={16} color={Colors.critical.main} />
-                      </Pressable>
-                    )}
+                    <Pressable
+                      onPress={() => {
+                        setNewGroupParentId(group.id);
+                        setNewGroupType(isDrink ? 'drinks' : 'food');
+                      }}
+                      hitSlop={6}
+                      style={styles.addSubRowBtn}
+                      accessibilityLabel={isDe ? 'Unterordner anlegen' : 'Add subfolder'}
+                    >
+                      <VectorIcon name="FolderPlus" size={15} color={Colors.brand.primary} />
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => handleDeleteUpperGroup(group)}
+                      hitSlop={6}
+                      style={styles.deleteGroupBtn}
+                      accessibilityLabel={isDe ? 'Obergruppe löschen' : 'Delete group'}
+                    >
+                      <VectorIcon name="Trash2" size={16} color={Colors.critical.main} />
+                    </Pressable>
                   </View>
                 );
               })}
@@ -1195,6 +1686,190 @@ const styles = StyleSheet.create({
   },
   deleteGroupBtn: {
     padding: 6,
+  },
+  addSubRowBtn: {
+    padding: 6,
+    marginRight: 2,
+  },
+  subfolderSection: {
+    gap: 6,
+    paddingTop: 2,
+  },
+  breadcrumbRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  breadcrumbLink: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.neutral.textSecondary,
+  },
+  breadcrumbCurrent: {
+    color: Colors.brand.dark,
+    fontWeight: '700',
+  },
+  subfolderChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.brand.subtle,
+    borderWidth: 1,
+    borderColor: Colors.brand.light,
+  },
+  subfolderChipActive: {
+    backgroundColor: Colors.brand.primary,
+    borderColor: Colors.brand.primary,
+  },
+  subfolderChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.brand.dark,
+  },
+  subfolderChipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  addSubfolderChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: Colors.brand.primary,
+    backgroundColor: Colors.neutral.card,
+  },
+  addSubfolderChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.brand.primary,
+  },
+  summaryRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  bulkToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.critical.subtle,
+    borderWidth: 1,
+    borderColor: Colors.critical.light,
+  },
+  bulkToggleBtnActive: {
+    backgroundColor: Colors.neutral.textPrimary,
+    borderColor: Colors.neutral.textPrimary,
+  },
+  bulkToggleText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.critical.main,
+  },
+  bulkToggleTextActive: {
+    color: '#FFFFFF',
+  },
+  bulkActionBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
+    backgroundColor: '#fef2f2',
+    borderBottomWidth: 1,
+    borderBottomColor: '#fecaca',
+  },
+  bulkSelectAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  bulkSelectAllText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.neutral.textPrimary,
+  },
+  bulkDeleteConfirmBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: Colors.critical.main,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+  },
+  bulkDeleteConfirmText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  selectCheckboxBtn: {
+    paddingTop: 2,
+    marginRight: 2,
+  },
+  itemCardSelected: {
+    borderColor: Colors.critical.main,
+    borderWidth: 1.5,
+    backgroundColor: '#fff5f5',
+  },
+  cardRightActions: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  quickDeleteBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: Colors.critical.subtle,
+    borderWidth: 1,
+    borderColor: Colors.critical.light,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  parentPickChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.neutral.card,
+    borderWidth: 1,
+    borderColor: Colors.neutral.border,
+  },
+  parentPickChipActive: {
+    backgroundColor: Colors.brand.primary,
+    borderColor: Colors.brand.primary,
+  },
+  parentPickChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.neutral.textSecondary,
+  },
+  parentPickChipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  existingGroupsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  restoreDefaultsLink: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.brand.primary,
   },
   modalOverlay: {
     flex: 1,

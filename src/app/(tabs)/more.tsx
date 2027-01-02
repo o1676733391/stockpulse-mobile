@@ -181,7 +181,7 @@ export default function MoreScreen() {
             permission: 'inventory:view',
           },
           {
-            icon: 'DollarSign',
+            icon: 'Calculator',
             label: t('recipeTools.title'),
             sub: t('recipeTools.subtitle'),
             route: '/recipes/cost-calculator',

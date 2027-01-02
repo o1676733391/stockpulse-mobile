@@ -8,6 +8,7 @@ export interface UpperGroupDefinition {
   id: string;
   domain: UpperGroupDomain;
   type: UpperGroupDomain;
+  parentId?: string | null;
   isCustom?: boolean;
   labels: Record<SupportedLanguage, string>;
   aliases: string[];
@@ -17,12 +18,14 @@ export interface UpperGroupDefinition {
 export type UpperGroup = UpperGroupDefinition;
 
 const CUSTOM_GROUPS_STORAGE_KEY = 'stockpulse_custom_upper_groups_v1';
+const HIDDEN_GROUPS_STORAGE_KEY = 'stockpulse_hidden_upper_groups_v1';
 
 export const BUILTIN_UPPER_GROUPS: UpperGroupDefinition[] = [
   {
     id: 'drinks_soft',
     domain: 'drinks',
     type: 'drinks',
+    parentId: null,
     defaultUnit: 'bottle',
     labels: {
       de: 'Alkoholfrei & Softdrinks',
@@ -54,6 +57,7 @@ export const BUILTIN_UPPER_GROUPS: UpperGroupDefinition[] = [
     id: 'drinks_beer_wine',
     domain: 'drinks',
     type: 'drinks',
+    parentId: null,
     defaultUnit: 'L',
     labels: {
       de: 'Bier, Wein & Sekt',
@@ -79,6 +83,7 @@ export const BUILTIN_UPPER_GROUPS: UpperGroupDefinition[] = [
     id: 'drinks_spirits_bar',
     domain: 'drinks',
     type: 'drinks',
+    parentId: null,
     defaultUnit: 'L',
     labels: {
       de: 'Spirituosen & Bar',
@@ -101,6 +106,7 @@ export const BUILTIN_UPPER_GROUPS: UpperGroupDefinition[] = [
     id: 'drinks_hot',
     domain: 'drinks',
     type: 'drinks',
+    parentId: null,
     defaultUnit: 'kg',
     labels: {
       de: 'Kaffee, Tee & Heißgetränke',
@@ -125,6 +131,7 @@ export const BUILTIN_UPPER_GROUPS: UpperGroupDefinition[] = [
     id: 'meat',
     domain: 'food',
     type: 'food',
+    parentId: null,
     defaultUnit: 'kg',
     labels: {
       de: 'Fleisch & Geflügel',
@@ -150,6 +157,7 @@ export const BUILTIN_UPPER_GROUPS: UpperGroupDefinition[] = [
     id: 'seafood',
     domain: 'food',
     type: 'food',
+    parentId: null,
     defaultUnit: 'kg',
     labels: {
       de: 'Fisch & Meeresfrüchte',
@@ -173,6 +181,7 @@ export const BUILTIN_UPPER_GROUPS: UpperGroupDefinition[] = [
     id: 'produce',
     domain: 'food',
     type: 'food',
+    parentId: null,
     defaultUnit: 'kg',
     labels: {
       de: 'Obst, Gemüse & Frische',
@@ -201,6 +210,7 @@ export const BUILTIN_UPPER_GROUPS: UpperGroupDefinition[] = [
     id: 'dairy',
     domain: 'food',
     type: 'food',
+    parentId: null,
     defaultUnit: 'L',
     labels: {
       de: 'Molkerei & Eier',
@@ -225,6 +235,7 @@ export const BUILTIN_UPPER_GROUPS: UpperGroupDefinition[] = [
     id: 'pantry',
     domain: 'food',
     type: 'food',
+    parentId: null,
     defaultUnit: 'kg',
     labels: {
       de: 'Trockenlager & Vorrat',
@@ -252,6 +263,7 @@ type GroupChangeListener = () => void;
 
 class UpperGroupService {
   private customGroups: UpperGroupDefinition[] = [];
+  private hiddenBuiltinIds: Set<string> = new Set();
   private listeners: Set<GroupChangeListener> = new Set();
   private initialized = false;
 
@@ -267,11 +279,20 @@ class UpperGroupService {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
             this.customGroups = parsed;
-            this.initialized = true;
           }
         }
+        const hiddenRaw = localStorage.getItem(HIDDEN_GROUPS_STORAGE_KEY);
+        if (hiddenRaw) {
+          const parsedHidden = JSON.parse(hiddenRaw);
+          if (Array.isArray(parsedHidden)) {
+            this.hiddenBuiltinIds = new Set(parsedHidden);
+          }
+        }
+        this.initialized = true;
       } else {
-        void this.loadAsync();
+        Promise.resolve().then(() => {
+          void this.loadAsync();
+        });
       }
     } catch {
       // ignore storage read error
@@ -282,19 +303,30 @@ class UpperGroupService {
     if (this.initialized) return;
     try {
       let raw: string | null = null;
+      let hiddenRaw: string | null = null;
       if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
         raw = localStorage.getItem(CUSTOM_GROUPS_STORAGE_KEY);
+        hiddenRaw = localStorage.getItem(HIDDEN_GROUPS_STORAGE_KEY);
       } else {
-        raw = await SecureStore.getItemAsync(CUSTOM_GROUPS_STORAGE_KEY);
+        [raw, hiddenRaw] = await Promise.all([
+          SecureStore.getItemAsync(CUSTOM_GROUPS_STORAGE_KEY),
+          SecureStore.getItemAsync(HIDDEN_GROUPS_STORAGE_KEY),
+        ]);
       }
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
           this.customGroups = parsed;
-          this.notifyListeners();
+        }
+      }
+      if (hiddenRaw) {
+        const parsedHidden = JSON.parse(hiddenRaw);
+        if (Array.isArray(parsedHidden)) {
+          this.hiddenBuiltinIds = new Set(parsedHidden);
         }
       }
       this.initialized = true;
+      this.notifyListeners();
     } catch {
       this.initialized = true;
     }
@@ -303,10 +335,15 @@ class UpperGroupService {
   private async persist(): Promise<void> {
     try {
       const serialized = JSON.stringify(this.customGroups);
+      const hiddenSerialized = JSON.stringify(Array.from(this.hiddenBuiltinIds));
       if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
         localStorage.setItem(CUSTOM_GROUPS_STORAGE_KEY, serialized);
+        localStorage.setItem(HIDDEN_GROUPS_STORAGE_KEY, hiddenSerialized);
       } else {
-        await SecureStore.setItemAsync(CUSTOM_GROUPS_STORAGE_KEY, serialized);
+        await Promise.all([
+          SecureStore.setItemAsync(CUSTOM_GROUPS_STORAGE_KEY, serialized),
+          SecureStore.setItemAsync(HIDDEN_GROUPS_STORAGE_KEY, hiddenSerialized),
+        ]);
       }
     } catch {
       // ignore storage write error
@@ -331,7 +368,10 @@ class UpperGroupService {
   }
 
   public getAllGroupsSync(): UpperGroupDefinition[] {
-    return [...BUILTIN_UPPER_GROUPS, ...this.customGroups];
+    const visibleBuiltins = BUILTIN_UPPER_GROUPS.filter(
+      (g) => !this.hiddenBuiltinIds.has(g.id)
+    );
+    return [...visibleBuiltins, ...this.customGroups];
   }
 
   public async getAllGroups(): Promise<UpperGroupDefinition[]> {
@@ -341,6 +381,86 @@ class UpperGroupService {
 
   public getCustomGroups(): UpperGroupDefinition[] {
     return [...this.customGroups];
+  }
+
+  /**
+   * Returns top-level groups (parentId == null) or direct children of a parent group
+   */
+  public getChildGroups(parentId: string | null = null): UpperGroupDefinition[] {
+    const all = this.getAllGroupsSync();
+    const idSet = new Set(all.map((g) => g.id));
+    if (!parentId) {
+      return all.filter((g) => !g.parentId || !idSet.has(g.parentId));
+    }
+    return all.filter((g) => g.parentId === parentId);
+  }
+
+  /**
+   * Returns the full folder hierarchy trail from root to the given group (inclusive)
+   */
+  public getAncestors(groupId: string): UpperGroupDefinition[] {
+    const all = this.getAllGroupsSync();
+    const byId = new Map(all.map((g) => [g.id, g]));
+    const trail: UpperGroupDefinition[] = [];
+    const seen = new Set<string>();
+    let current = byId.get(groupId);
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      trail.unshift(current);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+    return trail;
+  }
+
+  /**
+   * Returns formatted folder path (e.g. "Wine > Red wine")
+   */
+  public getGroupPath(groupId: string, lang: SupportedLanguage = 'de'): string {
+    const trail = this.getAncestors(groupId);
+    if (trail.length === 0) return this.getGroupLabel(groupId, lang);
+    return trail.map((g) => this.getGroupLabel(g, lang)).join(' › ');
+  }
+
+  /**
+   * Returns flattened tree ordered parent -> children with nesting depth
+   */
+  public getGroupsTree(): Array<{ group: UpperGroupDefinition; depth: number }> {
+    const result: Array<{ group: UpperGroupDefinition; depth: number }> = [];
+    const visited = new Set<string>();
+
+    const visit = (parentId: string | null, depth: number) => {
+      const children = this.getChildGroups(parentId);
+      for (const child of children) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        result.push({ group: child, depth });
+        visit(child.id, depth + 1);
+      }
+    };
+
+    visit(null, 0);
+    return result;
+  }
+
+  /**
+   * Returns the group ID plus all nested descendant subfolder IDs
+   */
+  public getDescendantIds(groupId: string): string[] {
+    const ids: string[] = [groupId];
+    const queue: string[] = [groupId];
+    const seen = new Set<string>([groupId]);
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const children = this.getChildGroups(current);
+      for (const child of children) {
+        if (!seen.has(child.id)) {
+          seen.add(child.id);
+          ids.push(child.id);
+          queue.push(child.id);
+        }
+      }
+    }
+    return ids;
   }
 
   public getGroupLabel(
@@ -366,22 +486,42 @@ class UpperGroupService {
   }
 
   public translateCategory(category: string, lang: SupportedLanguage = 'de'): string {
-    return this.getGroupLabel(category, lang);
+    if (!category) return '';
+    // Preserve folder path display if stored as "Parent › Child" or matching a child group
+    const resolved = this.resolveGroup(category);
+    if (resolved) {
+      return resolved.parentId ? this.getGroupPath(resolved.id, lang) : this.getGroupLabel(resolved, lang);
+    }
+    return category;
   }
 
   public resolveGroup(categoryOrId: string): UpperGroupDefinition | undefined {
     if (!categoryOrId) return undefined;
     const clean = categoryOrId.trim().toLowerCase();
-    return this.getAllGroupsSync().find(
+    const all = this.getAllGroupsSync();
+    const exact = all.find(
       (g) =>
         g.id.toLowerCase() === clean ||
         Object.values(g.labels).some((lbl) => lbl.toLowerCase() === clean) ||
         g.aliases.some((a) => a.toLowerCase() === clean)
     );
+    if (exact) return exact;
+    // Also support path format like "Wine › Red wine" or "Wine > Red wine"
+    if (clean.includes('›') || clean.includes('>')) {
+      const leaf = clean.split(/[›>]/).pop()?.trim();
+      if (leaf) {
+        return all.find(
+          (g) =>
+            Object.values(g.labels).some((lbl) => lbl.toLowerCase() === leaf) ||
+            g.aliases.some((a) => a.toLowerCase() === leaf)
+        );
+      }
+    }
+    return undefined;
   }
 
   /**
-   * Matches an item's category string against a selected group ID or localized label
+   * Matches an item's category string against a selected group ID/label OR any of its nested subfolders
    */
   public matchesGroup(itemCategory: string, selectedGroupIdOrLabel: string): boolean {
     if (!selectedGroupIdOrLabel || selectedGroupIdOrLabel === 'all') return true;
@@ -391,42 +531,60 @@ class UpperGroupService {
 
     const targetGroup = this.resolveGroup(selectedGroupIdOrLabel);
     const itemGroup = this.resolveGroup(itemCategory);
-    if (targetGroup && itemGroup && targetGroup.id === itemGroup.id) {
-      return true;
-    }
+
     if (targetGroup) {
-      return (
-        targetGroup.id.toLowerCase() === itemClean ||
-        Object.values(targetGroup.labels).some((l) => l.toLowerCase() === itemClean) ||
-        targetGroup.aliases.some((a) => a.toLowerCase() === itemClean)
-      );
+      const descendantIds = new Set(this.getDescendantIds(targetGroup.id));
+      if (itemGroup && descendantIds.has(itemGroup.id)) {
+        return true;
+      }
+      const all = this.getAllGroupsSync();
+      for (const g of all) {
+        if (!descendantIds.has(g.id)) continue;
+        if (
+          g.id.toLowerCase() === itemClean ||
+          Object.values(g.labels).some((l) => l.toLowerCase() === itemClean) ||
+          g.aliases.some((a) => a.toLowerCase() === itemClean)
+        ) {
+          return true;
+        }
+      }
     }
     return false;
   }
 
   /**
-   * Creates a new user-defined Upper Group (Obergruppe)
+   * Creates a new user-defined Upper Group (Obergruppe) or Subfolder inside a parent folder
    */
   public async addCustomGroup(
     name: string,
     domain: UpperGroupDomain = 'drinks',
-    defaultUnit: string = 'bottle'
+    defaultUnit: string = 'bottle',
+    parentId?: string | null
   ): Promise<UpperGroupDefinition> {
     const trimmed = name.trim();
     if (!trimmed) {
       throw new Error('Group name is required');
     }
 
-    const existing = this.resolveGroup(trimmed);
-    if (existing) {
-      return existing;
+    const parent = parentId ? this.resolveGroup(parentId) : undefined;
+    const effectiveDomain = parent ? parent.domain : domain;
+
+    // Only reuse existing group if it lives under the same parent
+    const existingSameParent = this.getAllGroupsSync().find(
+      (g) =>
+        (g.parentId || null) === (parent?.id || null) &&
+        Object.values(g.labels).some((l) => l.toLowerCase() === trimmed.toLowerCase())
+    );
+    if (existingSameParent) {
+      return existingSameParent;
     }
 
-    const id = `custom_${domain}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const id = `custom_${effectiveDomain}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newGroup: UpperGroupDefinition = {
       id,
-      domain,
-      type: domain,
+      domain: effectiveDomain,
+      type: effectiveDomain,
+      parentId: parent?.id || null,
       isCustom: true,
       defaultUnit,
       labels: {
@@ -445,12 +603,30 @@ class UpperGroupService {
     return newGroup;
   }
 
+  /**
+   * Deletes any Upper Group (custom or built-in) along with its nested subfolders
+   */
+  public async deleteGroup(id: string): Promise<void> {
+    const toRemove = new Set(this.getDescendantIds(id));
+    for (const gid of toRemove) {
+      if (BUILTIN_UPPER_GROUPS.some((b) => b.id === gid)) {
+        this.hiddenBuiltinIds.add(gid);
+      }
+    }
+    this.customGroups = this.customGroups.filter((g) => !toRemove.has(g.id));
+    await this.persist();
+    this.notifyListeners();
+  }
+
   public async removeCustomGroup(id: string): Promise<void> {
-    this.customGroups = this.customGroups.filter((g) => g.id !== id);
+    await this.deleteGroup(id);
+  }
+
+  public async restoreBuiltinGroups(): Promise<void> {
+    this.hiddenBuiltinIds.clear();
     await this.persist();
     this.notifyListeners();
   }
 }
 
 export const upperGroupService = new UpperGroupService();
-

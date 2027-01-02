@@ -85,7 +85,7 @@
     "invoices": "Facturas",
     "deliveryNotes": "Albaranes",
     "events": "Eventos y Catering",
-    "recipeTools": "Herramientas de recetas"
+    "recipeTools": "Cálculo"
   },
   "auth": {
     "welcomeBack": "Bienvenido de nuevo",
@@ -968,7 +968,7 @@
     "scheduleAndCalculate": "Programar y calcular BOM"
   },
   "recipeTools": {
-    "title": "Herramientas de Recetas y Menús",
+    "title": "Cálculo",
     "subtitle": "Ingeniería de menús, costes de materias primas y escalado de lotes",
     "costCalculator": "Calculadora de costes y margen",
     "costCalculatorDesc": "Analizar % coste de materia prima, margen bruto y matriz BCG",
@@ -1070,7 +1070,7 @@
       "eventsTitle": "Events & Catering",
       "eventsSub": "Banquet planning, prep schedules & BOM ingredient forecasting",
       "eventsBadge": "Planning",
-      "recipeToolsTitle": "Recipe & Menu Tools",
+      "recipeToolsTitle": "Cálculo",
       "recipeToolsSub": "Menu cost matrix, profit margin analysis & batch prep scaler",
       "recipeToolsBadge": "Engineering"
     },
